@@ -1,0 +1,93 @@
+{
+  "save_time": "2026-02-10 17:29:47",
+  "simulation": {
+    "total_time_s": 300,
+    "time_step_s": 0.1,
+    "rng_seed": 42
+  },
+  "ownship": {
+    "position_lla": [39, 116, 8000],
+    "velocity_ned_ms": [200, 0, 0],
+    "acceleration_ned_ms2": [2, 5, 6],
+    "motion_model_index": 1,
+    "omega": 15,
+    "sensors_enabled": [1, 1, 1, 1, 1, 1]
+  },
+  "targets": [
+    {
+      "id": 1,
+      "model_name": "B737",
+      "type_code": 6,
+      "affiliation": 3,
+      "position_lla": [38.500000, 115.500000, 10000.0],
+      "velocity_ned_ms": [220.00, 50.00, 0.00],
+      "acceleration_ned_ms2": [0.00, 0.00, 0.00],
+      "rcs_m2": 100.00,
+      "motion_model": "CV",
+      "omega": 0.0000,
+      "has_iff": false,
+      "has_adsb": true,
+      "is_emitter": false
+    },
+    {
+      "id": 2,
+      "model_name": "F-16",
+      "type_code": 1,
+      "affiliation": 1,
+      "position_lla": [39.500000, 116.800000, 9000.0],
+      "velocity_ned_ms": [-300.00, -100.00, 0.00],
+      "acceleration_ned_ms2": [0.00, 0.00, 0.00],
+      "rcs_m2": 5.00,
+      "motion_model": "CT",
+      "omega": 0.0300,
+      "has_iff": false,
+      "has_adsb": false,
+      "is_emitter": true
+    },
+    {
+      "id": 3,
+      "model_name": "P-3C",
+      "type_code": 2,
+      "affiliation": 2,
+      "position_lla": [39.800000, 116.000000, 7000.0],
+      "velocity_ned_ms": [-100.00, 30.00, 0.00],
+      "acceleration_ned_ms2": [0.00, 0.00, 0.00],
+      "rcs_m2": 30.00,
+      "motion_model": "CV",
+      "omega": 0.0000,
+      "has_iff": true,
+      "has_adsb": false,
+      "is_emitter": true
+    },
+    {
+      "id": 4,
+      "model_name": "BrahMos",
+      "type_code": 4,
+      "affiliation": 1,
+      "position_lla": [39.000000, 117.000000, 5000.0],
+      "velocity_ned_ms": [0.00, -850.00, -10.00],
+      "acceleration_ned_ms2": [0.00, 0.00, 0.00],
+      "rcs_m2": 0.10,
+      "motion_model": "CV",
+      "omega": 0.0000,
+      "has_iff": false,
+      "has_adsb": false,
+      "is_emitter": false
+    },
+    {
+      "id": 5,
+      "model_name": "MQ-9",
+      "type_code": 5,
+      "affiliation": 1,
+      "position_lla": [38.700000, 116.200000, 6000.0],
+      "velocity_ned_ms": [50.00, -20.00, 0.00],
+      "acceleration_ned_ms2": [0.00, 0.00, 0.00],
+      "rcs_m2": 1.00,
+      "motion_model": "CV",
+      "omega": 0.0000,
+      "has_iff": false,
+      "has_adsb": false,
+      "is_emitter": false
+    }
+  ]
+}

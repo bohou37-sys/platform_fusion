@@ -1,0 +1,293 @@
+function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
+% ANIMATE_TRAJECTORIES 预计算动画数据并初始化3D/2D坐标轴
+%
+% 预计算所有ENU坐标, 设置坐标轴静态元素(参考圈/十字线/图例),
+% 返回 anim_data 供 draw_anim_frame 逐帧绘制
+%
+% 输入:
+%   ax3d         - axes句柄, 3D可视化
+%   ax2d         - axes句柄, 2D俯视图
+%   ground_truth - struct, 真相数据
+%   sim_config   - struct, 仿真配置
+%
+% 输出:
+%   anim_data - struct:
+%     .n_steps       - 总步数
+%     .dt            - 步长
+%     .n_targets     - 目标数
+%     .own_enu       - [3 x n_steps] 本机ENU坐标
+%     .tgt_enu       - {n_targets x 1} cell, 每项 [3 x n_steps]
+%     .tgt_colors    - {n_targets x 1} cell, 每项 [1x3] RGB
+%     .tgt_lines3d   - {n_targets x 1} 线型字符串
+%     .tgt_names     - {n_targets x 1} 图例名
+%     .h_own_line3d  - 本机3D线句柄
+%     .h_own_line2d  - 本机2D线句柄
+%     .h_own_head3d  - 本机3D当前位置marker
+%     .h_own_head2d  - 本机2D当前位置marker
+%     .h_tgt_line3d  - {n_targets x 1} 目标3D线句柄
+%     .h_tgt_line2d  - {n_targets x 1} 目标2D线句柄
+%     .h_tgt_head3d  - {n_targets x 1} 目标3D当前位置marker
+%     .h_tgt_head2d  - {n_targets x 1} 目标2D当前位置marker
+%     .h_time_txt3d  - 3D时间文本句柄
+%     .h_time_txt2d  - 2D时间文本句柄
+%     .ax3d, .ax2d   - axes句柄引用
+
+    % ===== 参数提取 =====
+    ref_lla  = sim_config.ref_lla;
+    ref_ecef = wgs84_to_ecef(ref_lla(1), ref_lla(2), ref_lla(3));
+    n_steps  = size(ground_truth.ownship_traj.pos_ecef, 2);
+    n_targets = ground_truth.n_targets;
+    dt = sim_config.dt;
+
+    % 颜色定义
+    affil_colors = {
+        [0.9, 0.7, 0.0];   % 0=未知
+        [0.9, 0.1, 0.1];   % 1=敌方
+        [0.1, 0.7, 0.2];   % 2=我方
+        [0.0, 0.7, 0.9];   % 3=民航
+    };
+    affil_names = {'未知', '敌方', '我方', '民航'};
+    line_styles = {'-', '--', '-.'};
+    motion_list = {'CV', 'CA', 'CT'};
+
+    % ===== 预计算本机 ENU =====
+    own_traj = ground_truth.ownship_traj;
+    own_ned = zeros(3, n_steps);
+    for k = 1:n_steps
+        own_ned(:, k) = ecef_to_ned(own_traj.pos_ecef(:, k)', ref_ecef, ref_lla);
+    end
+    own_enu = [own_ned(2, :); own_ned(1, :); -own_ned(3, :)];  % [E; N; U]
+
+    % ===== 预计算目标 ENU =====
+    tgt_enu    = cell(n_targets, 1);
+    tgt_colors = cell(n_targets, 1);
+    tgt_ls     = cell(n_targets, 1);
+    tgt_names  = cell(n_targets, 1);
+
+    for ti = 1:n_targets
+        tgt_traj = ground_truth.target_traj(ti);
+        tgt_info = ground_truth.target_info(ti);
+
+        tgt_ned = zeros(3, n_steps);
+        for k = 1:n_steps
+            tgt_ned(:, k) = ecef_to_ned(tgt_traj.pos_ecef(:, k)', ref_ecef, ref_lla);
+        end
+        tgt_enu{ti} = [tgt_ned(2, :); tgt_ned(1, :); -tgt_ned(3, :)];
+
+        aidx = tgt_info.affiliation + 1;
+        if aidx < 1 || aidx > 4, aidx = 1; end
+        tgt_colors{ti} = affil_colors{aidx};
+
+        tgt_motion = 'CV';
+        if isfield(tgt_info, 'motion_model')
+            tgt_motion = tgt_info.motion_model;
+        end
+        ls_idx = find(strcmp(motion_list, tgt_motion), 1);
+        if isempty(ls_idx), ls_idx = 1; end
+        tgt_ls{ti} = line_styles{ls_idx};
+
+        tgt_names{ti} = sprintf('T%d %s (%s)', ...
+            tgt_info.id, tgt_info.model_name, affil_names{aidx});
+    end
+
+    % ===== 计算全局坐标范围 (用于设定坐标轴) =====
+    all_e = own_enu(1, :);
+    all_n = own_enu(2, :);
+    all_u = own_enu(3, :);
+    for ti = 1:n_targets
+        all_e = [all_e, tgt_enu{ti}(1, :)]; %#ok<AGROW>
+        all_n = [all_n, tgt_enu{ti}(2, :)]; %#ok<AGROW>
+        all_u = [all_u, tgt_enu{ti}(3, :)]; %#ok<AGROW>
+    end
+    % 增大margin以容纳传感器范围显示 (最大传感器范围370km)
+    % 如果场景较小, 至少留出50km的空间; 如果场景较大, 留出20%的边距
+    data_range_xy = max(all_e) - min(all_e);
+    margin_xy = max(50e3, data_range_xy * 0.2);
+    margin_z  = max(500, (max(all_u) - min(all_u)) * 0.08);
+    xlims = [min(all_e) - margin_xy, max(all_e) + margin_xy];
+    ylims = [min(all_n) - margin_xy, max(all_n) + margin_xy];
+    zlims = [min(0, min(all_u) - margin_z), max(all_u) + margin_z];
+
+    % ===== 初始化 3D 坐标轴 =====
+    cla(ax3d);
+    hold(ax3d, 'on');
+    grid(ax3d, 'on');
+    set(ax3d, 'XLim', xlims, 'YLim', ylims, 'ZLim', zlims);
+    xlabel(ax3d, '东向 E (m)', 'FontSize', 10);
+    ylabel(ax3d, '北向 N (m)', 'FontSize', 10);
+    zlabel(ax3d, '高度 U (m)', 'FontSize', 10);
+    view(ax3d, 30, 25);
+
+    % 地面参考面
+    patch(ax3d, [xlims(1) xlims(2) xlims(2) xlims(1)], ...
+                [ylims(1) ylims(1) ylims(2) ylims(2)], ...
+                [0 0 0 0], ...
+                [0.85, 0.9, 0.85], 'FaceAlpha', 0.12, 'EdgeColor', 'none');
+
+    % 起点标记 (静态)
+    plot3(ax3d, own_enu(1,1), own_enu(2,1), own_enu(3,1), ...
+        'p', 'MarkerSize', 14, 'MarkerFaceColor', [0,0.3,0.9], ...
+        'MarkerEdgeColor', 'k');
+    text(ax3d, own_enu(1,1), own_enu(2,1), own_enu(3,1)+200, ...
+        '本机起点', 'FontSize', 8, 'FontWeight', 'bold', ...
+        'Color', [0,0.3,0.9], 'HorizontalAlignment', 'center');
+    for ti = 1:n_targets
+        plot3(ax3d, tgt_enu{ti}(1,1), tgt_enu{ti}(2,1), tgt_enu{ti}(3,1), ...
+            'o', 'MarkerSize', 8, 'MarkerFaceColor', tgt_colors{ti}, ...
+            'MarkerEdgeColor', 'k');
+        tinfo = ground_truth.target_info(ti);
+        text(ax3d, tgt_enu{ti}(1,1), tgt_enu{ti}(2,1), tgt_enu{ti}(3,1)+200, ...
+            sprintf('T%d %s', tinfo.id, tinfo.model_name), ...
+            'FontSize', 7, 'Color', tgt_colors{ti}, 'FontWeight', 'bold', ...
+            'HorizontalAlignment', 'center');
+    end
+
+    % 动态线条和当前位置marker (初始为空)
+    h_own_line3d = plot3(ax3d, NaN, NaN, NaN, '-', ...
+        'Color', [0,0.3,0.9], 'LineWidth', 2.5);
+    h_own_head3d = plot3(ax3d, NaN, NaN, NaN, 'o', ...
+        'MarkerSize', 10, 'MarkerFaceColor', [0,0.3,0.9], ...
+        'MarkerEdgeColor', 'w', 'LineWidth', 1.5);
+
+    h_tgt_line3d = cell(n_targets, 1);
+    h_tgt_head3d = cell(n_targets, 1);
+    legend_h = h_own_line3d;
+    legend_n = {'本机'};
+    for ti = 1:n_targets
+        h_tgt_line3d{ti} = plot3(ax3d, NaN, NaN, NaN, tgt_ls{ti}, ...
+            'Color', tgt_colors{ti}, 'LineWidth', 2);
+        h_tgt_head3d{ti} = plot3(ax3d, NaN, NaN, NaN, 'o', ...
+            'MarkerSize', 8, 'MarkerFaceColor', tgt_colors{ti}, ...
+            'MarkerEdgeColor', 'w', 'LineWidth', 1.5);
+        legend_h(end+1) = h_tgt_line3d{ti}; %#ok<AGROW>
+        legend_n{end+1}  = tgt_names{ti}; %#ok<AGROW>
+    end
+    legend(ax3d, legend_h, legend_n, 'Location', 'northeast', 'FontSize', 7);
+
+    % 时间文本
+    h_time_txt3d = title(ax3d, 't = 0.0s', 'FontSize', 12, 'FontWeight', 'bold');
+
+    rotate3d(ax3d, 'on');
+
+    % ===== 初始化 2D 坐标轴 =====
+    cla(ax2d);
+    hold(ax2d, 'on');
+    grid(ax2d, 'on');
+    axis(ax2d, 'equal');
+    set(ax2d, 'XLim', xlims, 'YLim', ylims);
+    xlabel(ax2d, '东向 E (m)', 'FontSize', 10);
+    ylabel(ax2d, '北向 N (m)', 'FontSize', 10);
+
+    % 距离标尺圈
+    own_e0 = own_enu(1, 1);
+    own_n0 = own_enu(2, 1);
+    max_range = max(sqrt((all_e - own_e0).^2 + (all_n - own_n0).^2));
+    ring_radii = compute_ring_radii_anim(max_range);
+    theta = linspace(0, 2*pi, 180);
+    for ri = 1:length(ring_radii)
+        rv = ring_radii(ri);
+        plot(ax2d, own_e0 + rv*cos(theta), own_n0 + rv*sin(theta), ':', ...
+            'Color', [0.6,0.6,0.6], 'LineWidth', 0.5);
+        text(ax2d, own_e0 + rv, own_n0, sprintf('%.0fkm', rv/1000), ...
+            'FontSize', 7, 'Color', [0.5,0.5,0.5], ...
+            'HorizontalAlignment', 'left', 'VerticalAlignment', 'bottom');
+    end
+
+    % 方位十字线
+    r_max = max_range * 1.1;
+    plot(ax2d, [own_e0, own_e0], [own_n0 - r_max, own_n0 + r_max], ':', ...
+        'Color', [0.7,0.7,0.7], 'LineWidth', 0.5);
+    plot(ax2d, [own_e0 - r_max, own_e0 + r_max], [own_n0, own_n0], ':', ...
+        'Color', [0.7,0.7,0.7], 'LineWidth', 0.5);
+    text(ax2d, own_e0, own_n0 + r_max*0.97, 'N', 'FontSize', 10, ...
+        'FontWeight', 'bold', 'Color', [0.4,0.4,0.4], ...
+        'HorizontalAlignment', 'center');
+    text(ax2d, own_e0 + r_max*0.97, own_n0, 'E', 'FontSize', 10, ...
+        'FontWeight', 'bold', 'Color', [0.4,0.4,0.4], ...
+        'HorizontalAlignment', 'left');
+
+    % 起点标记 (静态)
+    plot(ax2d, own_enu(1,1), own_enu(2,1), 'p', ...
+        'MarkerSize', 12, 'MarkerFaceColor', [0,0.3,0.9], ...
+        'MarkerEdgeColor', 'k');
+    text(ax2d, own_enu(1,1), own_enu(2,1)+600, ...
+        sprintf('本机 H=%.0fm', own_enu(3,1)), ...
+        'FontSize', 7, 'FontWeight', 'bold', 'Color', [0,0.3,0.9], ...
+        'HorizontalAlignment', 'center');
+    for ti = 1:n_targets
+        tinfo = ground_truth.target_info(ti);
+        plot(ax2d, tgt_enu{ti}(1,1), tgt_enu{ti}(2,1), 'o', ...
+            'MarkerSize', 7, 'MarkerFaceColor', tgt_colors{ti}, ...
+            'MarkerEdgeColor', 'k');
+        text(ax2d, tgt_enu{ti}(1,1), tgt_enu{ti}(2,1)+500, ...
+            sprintf('T%d %s\nH=%.0fm', tinfo.id, tinfo.model_name, tgt_enu{ti}(3,1)), ...
+            'FontSize', 6, 'Color', tgt_colors{ti}, 'FontWeight', 'bold', ...
+            'HorizontalAlignment', 'center');
+    end
+
+    % 动态线条和marker (初始空)
+    h_own_line2d = plot(ax2d, NaN, NaN, '-', 'Color', [0,0.3,0.9], 'LineWidth', 2.5);
+    h_own_head2d = plot(ax2d, NaN, NaN, 'o', 'MarkerSize', 9, ...
+        'MarkerFaceColor', [0,0.3,0.9], 'MarkerEdgeColor', 'w', 'LineWidth', 1.5);
+
+    h_tgt_line2d = cell(n_targets, 1);
+    h_tgt_head2d = cell(n_targets, 1);
+    legend_h2 = h_own_line2d;
+    legend_n2 = {'本机'};
+    for ti = 1:n_targets
+        h_tgt_line2d{ti} = plot(ax2d, NaN, NaN, tgt_ls{ti}, ...
+            'Color', tgt_colors{ti}, 'LineWidth', 2);
+        h_tgt_head2d{ti} = plot(ax2d, NaN, NaN, 'o', 'MarkerSize', 7, ...
+            'MarkerFaceColor', tgt_colors{ti}, 'MarkerEdgeColor', 'w', 'LineWidth', 1.5);
+        legend_h2(end+1) = h_tgt_line2d{ti}; %#ok<AGROW>
+        legend_n2{end+1}  = tgt_names{ti}; %#ok<AGROW>
+    end
+    legend(ax2d, legend_h2, legend_n2, 'Location', 'northeast', 'FontSize', 7);
+
+    h_time_txt2d = title(ax2d, 't = 0.0s', 'FontSize', 11, 'FontWeight', 'bold');
+
+    % ===== 组装输出 =====
+    anim_data = struct();
+    anim_data.n_steps     = n_steps;
+    anim_data.dt          = dt;
+    anim_data.t_total     = sim_config.t_total;
+    anim_data.n_targets   = n_targets;
+    anim_data.own_enu     = own_enu;
+    anim_data.tgt_enu     = tgt_enu;
+    anim_data.tgt_colors  = tgt_colors;
+    anim_data.tgt_ls      = tgt_ls;
+    anim_data.tgt_names   = tgt_names;
+
+    anim_data.h_own_line3d = h_own_line3d;
+    anim_data.h_own_line2d = h_own_line2d;
+    anim_data.h_own_head3d = h_own_head3d;
+    anim_data.h_own_head2d = h_own_head2d;
+    anim_data.h_tgt_line3d = h_tgt_line3d;
+    anim_data.h_tgt_line2d = h_tgt_line2d;
+    anim_data.h_tgt_head3d = h_tgt_head3d;
+    anim_data.h_tgt_head2d = h_tgt_head2d;
+    anim_data.h_time_txt3d = h_time_txt3d;
+    anim_data.h_time_txt2d = h_time_txt2d;
+    anim_data.ax3d = ax3d;
+    anim_data.ax2d = ax2d;
+
+end
+
+function radii = compute_ring_radii_anim(max_range)
+% 根据最大距离计算标尺圈半径
+    if max_range <= 0
+        radii = [10000, 20000];
+        return;
+    end
+    order = 10^floor(log10(max_range));
+    step_val = order;
+    if max_range / step_val > 6
+        step_val = step_val * 2;
+    elseif max_range / step_val < 2
+        step_val = step_val / 2;
+    end
+    radii = step_val:step_val:max_range*1.1;
+    if length(radii) > 8
+        radii = radii(1:2:end);
+    end
+end
