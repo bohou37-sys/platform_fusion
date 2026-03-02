@@ -144,10 +144,10 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
 
     % 动态线条和当前位置marker (初始为空)
     h_own_line3d = plot3(ax3d, NaN, NaN, NaN, '-', ...
-        'Color', [0,0.3,0.9], 'LineWidth', 2.5);
+        'Color', [0,0.3,0.9], 'LineWidth', 2.5, 'DisplayName', '本机');
     h_own_head3d = plot3(ax3d, NaN, NaN, NaN, 'o', ...
         'MarkerSize', 10, 'MarkerFaceColor', [0,0.3,0.9], ...
-        'MarkerEdgeColor', 'w', 'LineWidth', 1.5);
+        'MarkerEdgeColor', 'w', 'LineWidth', 1.5, 'HandleVisibility', 'off');
 
     h_tgt_line3d = cell(n_targets, 1);
     h_tgt_head3d = cell(n_targets, 1);
@@ -155,14 +155,15 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
     legend_n = {'本机'};
     for ti = 1:n_targets
         h_tgt_line3d{ti} = plot3(ax3d, NaN, NaN, NaN, tgt_ls{ti}, ...
-            'Color', tgt_colors{ti}, 'LineWidth', 2);
+            'Color', tgt_colors{ti}, 'LineWidth', 2, 'DisplayName', tgt_names{ti});
         h_tgt_head3d{ti} = plot3(ax3d, NaN, NaN, NaN, 'o', ...
             'MarkerSize', 8, 'MarkerFaceColor', tgt_colors{ti}, ...
-            'MarkerEdgeColor', 'w', 'LineWidth', 1.5);
+            'MarkerEdgeColor', 'w', 'LineWidth', 1.5, 'HandleVisibility', 'off');
         legend_h(end+1) = h_tgt_line3d{ti}; %#ok<AGROW>
         legend_n{end+1}  = tgt_names{ti}; %#ok<AGROW>
     end
-    legend(ax3d, legend_h, legend_n, 'Location', 'northeast', 'FontSize', 7);
+    lg3d = legend(ax3d, legend_h, legend_n, 'Location', 'northeast', 'FontSize', 7);
+    lg3d.ItemHitFcn = @cb_legend_click;
 
     % 时间文本
     h_time_txt3d = title(ax3d, 't = 0.0s', 'FontSize', 12, 'FontWeight', 'bold');
@@ -226,9 +227,11 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
     end
 
     % 动态线条和marker (初始空)
-    h_own_line2d = plot(ax2d, NaN, NaN, '-', 'Color', [0,0.3,0.9], 'LineWidth', 2.5);
+    h_own_line2d = plot(ax2d, NaN, NaN, '-', 'Color', [0,0.3,0.9], 'LineWidth', 2.5, ...
+        'DisplayName', '本机');
     h_own_head2d = plot(ax2d, NaN, NaN, 'o', 'MarkerSize', 9, ...
-        'MarkerFaceColor', [0,0.3,0.9], 'MarkerEdgeColor', 'w', 'LineWidth', 1.5);
+        'MarkerFaceColor', [0,0.3,0.9], 'MarkerEdgeColor', 'w', 'LineWidth', 1.5, ...
+        'HandleVisibility', 'off');
 
     h_tgt_line2d = cell(n_targets, 1);
     h_tgt_head2d = cell(n_targets, 1);
@@ -236,13 +239,15 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
     legend_n2 = {'本机'};
     for ti = 1:n_targets
         h_tgt_line2d{ti} = plot(ax2d, NaN, NaN, tgt_ls{ti}, ...
-            'Color', tgt_colors{ti}, 'LineWidth', 2);
+            'Color', tgt_colors{ti}, 'LineWidth', 2, 'DisplayName', tgt_names{ti});
         h_tgt_head2d{ti} = plot(ax2d, NaN, NaN, 'o', 'MarkerSize', 7, ...
-            'MarkerFaceColor', tgt_colors{ti}, 'MarkerEdgeColor', 'w', 'LineWidth', 1.5);
+            'MarkerFaceColor', tgt_colors{ti}, 'MarkerEdgeColor', 'w', 'LineWidth', 1.5, ...
+            'HandleVisibility', 'off');
         legend_h2(end+1) = h_tgt_line2d{ti}; %#ok<AGROW>
         legend_n2{end+1}  = tgt_names{ti}; %#ok<AGROW>
     end
-    legend(ax2d, legend_h2, legend_n2, 'Location', 'northeast', 'FontSize', 7);
+    lg2d = legend(ax2d, legend_h2, legend_n2, 'Location', 'northeast', 'FontSize', 7);
+    lg2d.ItemHitFcn = @cb_legend_click;
 
     h_time_txt2d = title(ax2d, 't = 0.0s', 'FontSize', 11, 'FontWeight', 'bold');
 
@@ -289,5 +294,18 @@ function radii = compute_ring_radii_anim(max_range)
     radii = step_val:step_val:max_range*1.1;
     if length(radii) > 8
         radii = radii(1:2:end);
+    end
+end
+
+function cb_legend_click(~, evt)
+% 点击图例条目时切换对应线的显示/隐藏
+    h = evt.Peer;
+    if ~isvalid(h)
+        return;
+    end
+    if strcmp(h.Visible, 'on')
+        h.Visible = 'off';
+    else
+        h.Visible = 'on';
     end
 end

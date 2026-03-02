@@ -1840,17 +1840,18 @@ function simulation_gui()
         anim_data.h_fused_head2d = cell(n_fused, 1);
 
         for ii = 1:n_fused
+            track_label = sprintf('融合T%d', fused_ids(ii));
             anim_data.h_fused_line3d{ii} = plot3(anim_data.ax3d, NaN, NaN, NaN, '--', ...
-                'Color', [0.7, 0.0, 0.8], 'LineWidth', 1.8);
+                'Color', [0.7, 0.0, 0.8], 'LineWidth', 1.8, 'DisplayName', track_label);
             anim_data.h_fused_head3d{ii} = plot3(anim_data.ax3d, NaN, NaN, NaN, 's', ...
                 'MarkerSize', 7, 'MarkerFaceColor', [0.7, 0.0, 0.8], ...
-                'MarkerEdgeColor', 'w', 'LineWidth', 1.2);
+                'MarkerEdgeColor', 'w', 'LineWidth', 1.2, 'HandleVisibility', 'off');
 
             anim_data.h_fused_line2d{ii} = plot(anim_data.ax2d, NaN, NaN, '--', ...
-                'Color', [0.7, 0.0, 0.8], 'LineWidth', 1.6);
+                'Color', [0.7, 0.0, 0.8], 'LineWidth', 1.6, 'DisplayName', track_label);
             anim_data.h_fused_head2d{ii} = plot(anim_data.ax2d, NaN, NaN, 's', ...
                 'MarkerSize', 6, 'MarkerFaceColor', [0.7, 0.0, 0.8], ...
-                'MarkerEdgeColor', 'w', 'LineWidth', 1.2);
+                'MarkerEdgeColor', 'w', 'LineWidth', 1.2, 'HandleVisibility', 'off');
         end
     end
 
@@ -1874,6 +1875,10 @@ function simulation_gui()
                 'XData', enu(1, idx), 'YData', enu(2, idx));
             set(anim_data.h_fused_head2d{ii}, ...
                 'XData', enu(1, frame_idx), 'YData', enu(2, frame_idx));
+            % 头部marker跟随主线的Visible状态
+            vis = anim_data.h_fused_line2d{ii}.Visible;
+            anim_data.h_fused_head2d{ii}.Visible = vis;
+            anim_data.h_fused_head3d{ii}.Visible = anim_data.h_fused_line3d{ii}.Visible;
         end
     end
 
@@ -2345,7 +2350,8 @@ function simulation_gui()
         % 应用图例 (避免空图例调用错误)
         if ~isempty(handles)
             try
-                legend(ax2d, handles, names, 'Location', 'northeast', 'FontSize', 7);
+                lg = legend(ax2d, handles, names, 'Location', 'northeast', 'FontSize', 7);
+                lg.ItemHitFcn = @cb_legend_item_click;
             catch
                 % 如果legend设置失败则忽略
             end
@@ -2355,6 +2361,19 @@ function simulation_gui()
                 legend(ax2d, 'off');
             catch
             end
+        end
+    end
+
+    function cb_legend_item_click(~, evt)
+        % 点击图例条目时切换对应线的显示/隐藏
+        h = evt.Peer;
+        if ~isvalid(h)
+            return;
+        end
+        if strcmp(h.Visible, 'on')
+            h.Visible = 'off';
+        else
+            h.Visible = 'on';
         end
     end
 
