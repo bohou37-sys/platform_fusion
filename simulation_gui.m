@@ -53,6 +53,12 @@ function simulation_gui()
     app.h_sensor_table = [];
     app.h_eval_fig = [];
 
+    % 传感器自定义参数 (可通过⚙按钮修改)
+    app.sensor_custom_params = sensor_params();
+    % 地面雷达站列表 (可在GUI中配置)
+    default_cfg = default_sim_config();
+    app.ground_radars = default_cfg.ground_radars;
+
     % ===== 创建主窗口 =====
     fig = uifigure('Name', '空域仿真与多传感器融合追踪系统', ...
         'Position', [50, 50, 1500, 850], ...
@@ -115,7 +121,7 @@ function simulation_gui()
     own_panel.Layout.Row = 2;
     own_grid = uigridlayout(own_panel, [5, 6]);
     own_grid.ColumnWidth = {60, 70, 60, 70, 60, 70};
-    own_grid.RowHeight = {22, 22, 22, 22, 60};
+    own_grid.RowHeight = {22, 22, 22, 22, 80};
     own_grid.Padding = [8 8 12 10];
     own_grid.ColumnSpacing = 8;
 
@@ -169,18 +175,33 @@ function simulation_gui()
 
     own_lbl_sensors = uilabel(own_grid, 'Text', '传感器:', 'HorizontalAlignment', 'left');
     own_lbl_sensors.Layout.Row = 5; own_lbl_sensors.Layout.Column = 1;
-    sensor_grid = uigridlayout(own_grid, [2, 3]);
+    sensor_grid = uigridlayout(own_grid, [3, 6]);
     sensor_grid.Layout.Row = 5;
     sensor_grid.Layout.Column = [2 6];
-    sensor_grid.RowHeight = {24, 24};
-    sensor_grid.ColumnWidth = {'1x', '1x', '1x'};
-    sensor_grid.Padding = [4 4 4 4];
+    sensor_grid.RowHeight = {24, 22, 24};
+    sensor_grid.ColumnWidth = {'1x', '1x', '1x', '1x', '1x', '1x'};
+    sensor_grid.Padding = [4 2 4 2];
+    sensor_grid.RowSpacing = 2;
     app.h_sensor_chk = gobjects(1, 6);
+    app.h_sensor_cfg_btn = gobjects(1, 6);
     for sj = 1:6
         app.h_sensor_chk(sj) = uicheckbox(sensor_grid, 'Text', app.sensor_labels{sj}, 'Value', true);
-        app.h_sensor_chk(sj).Layout.Row = floor((sj-1)/3) + 1;
-        app.h_sensor_chk(sj).Layout.Column = mod(sj-1, 3) + 1;
+        app.h_sensor_chk(sj).Layout.Row = 1;
+        app.h_sensor_chk(sj).Layout.Column = sj;
+        cfg_btn = uibutton(sensor_grid, 'Text', '⚙', ...
+            'ButtonPushedFcn', @(~,~) cb_open_sensor_config(sj), ...
+            'FontSize', 9, 'Tooltip', sprintf('配置 %s 参数', app.sensor_labels{sj}));
+        cfg_btn.Layout.Row = 2;
+        cfg_btn.Layout.Column = sj;
+        app.h_sensor_cfg_btn(sj) = cfg_btn;
     end
+    % 地面雷达站配置按钮 (占整行第3行)
+    gr_cfg_btn = uibutton(sensor_grid, 'Text', '🗼 地面雷达站配置...', ...
+        'ButtonPushedFcn', @cb_open_ground_radar_config, ...
+        'FontSize', 9, 'FontColor', [0.0, 0.3, 0.6], ...
+        'Tooltip', '配置地面固定雷达站位置与参数');
+    gr_cfg_btn.Layout.Row = 3;
+    gr_cfg_btn.Layout.Column = [1 6];
 
     % ----- 目标配置区域 -----
     tgt_panel = uipanel(left_panel, 'Title', '目标配置', 'FontSize', 10, 'Scrollable', 'on');
@@ -739,8 +760,11 @@ function simulation_gui()
 
         % 目标已在app.targets中
 
-        % 传感器参数
-        sensor_config = sensor_params();
+        % 传感器参数 (使用GUI中配置的自定义参数)
+        sensor_config = app.sensor_custom_params;
+
+        % 地面雷达站配置 (使用GUI中配置的站点)
+        sim_config.ground_radars = app.ground_radars;
 
         % 设置运行状态
         app.sim_running = true;
@@ -992,6 +1016,12 @@ function simulation_gui()
             cfg.sensor_enabled(si) = get(app.h_sensor_chk(si), 'Value');
         end
 
+        % 传感器自定义参数
+        cfg.sensor_custom_params = app.sensor_custom_params;
+
+        % 地面雷达站配置
+        cfg.ground_radars = app.ground_radars;
+
         % 目标列表 (保存目标的关键参数)
         cfg.n_targets = length(app.targets);
         cfg.targets = struct();
@@ -1094,6 +1124,16 @@ function simulation_gui()
             for si = 1:min(6, length(cfg.sensor_enabled))
                 set(app.h_sensor_chk(si), 'Value', cfg.sensor_enabled(si));
             end
+        end
+
+        % 恢复传感器自定义参数
+        if isfield(cfg, 'sensor_custom_params')
+            app.sensor_custom_params = cfg.sensor_custom_params;
+        end
+
+        % 恢复地面雷达站配置
+        if isfield(cfg, 'ground_radars') && ~isempty(cfg.ground_radars)
+            app.ground_radars = cfg.ground_radars;
         end
 
         % 目标数量（兼容旧配置）
@@ -1227,7 +1267,7 @@ function simulation_gui()
         % 更新传感器覆盖范围 (如果有显示)
         if ~isempty(app.results)
             own_pos_enu = app.anim_data.own_enu(:, new_frame);
-            sensor_config = sensor_params();
+            sensor_config = app.sensor_custom_params;
             selected_sensors = app.results.ownship.sensors;
             update_sensor_ranges(app, own_pos_enu, sensor_config, selected_sensors);
         end
@@ -1275,7 +1315,7 @@ function simulation_gui()
         % 更新传感器覆盖范围
         if ~isempty(app.results)
             own_pos_enu = app.anim_data.own_enu(:, val);
-            sensor_config = sensor_params();
+            sensor_config = app.sensor_custom_params;
             selected_sensors = app.results.ownship.sensors;
             update_sensor_ranges(app, own_pos_enu, sensor_config, selected_sensors);
         end
@@ -1312,7 +1352,7 @@ function simulation_gui()
         own_pos_enu = app.anim_data.own_enu(:, frame_idx);
         
         % 获取传感器参数
-        sensor_config = sensor_params();
+        sensor_config = app.sensor_custom_params;
         
         % 获取选中的传感器
         selected_sensors = app.results.ownship.sensors;
@@ -1320,6 +1360,317 @@ function simulation_gui()
         % 更新传感器覆盖显示
         update_sensor_ranges(app, own_pos_enu, sensor_config, selected_sensors);
     end
+    % =====================================================================
+    % 传感器参数配置弹窗
+    % =====================================================================
+
+    function cb_open_sensor_config(sensor_idx)
+        % 打开指定传感器的参数配置弹窗
+        app = get(fig, 'UserData');
+        sname  = app.sensor_names{sensor_idx};
+        slabel = app.sensor_labels{sensor_idx};
+
+        % 获取当前传感器参数
+        if isfield(app.sensor_custom_params, sname)
+            cur_params = app.sensor_custom_params.(sname);
+        else
+            cur_params = sensor_params().(sname);
+        end
+
+        % 根据传感器类型定义可编辑参数列表: {字段名, 中文标签, 单位}
+        switch sname
+            case 'radar'
+                param_defs = {
+                    'max_range',      '最大探测距离',  'm';
+                    'pd',             '检测概率',      '';
+                    'pfa',            '虚警概率',      '';
+                    'sigma_range',    '距离噪声σ',    'm';
+                    'sigma_az',       '方位角噪声σ', 'deg';
+                    'sigma_el',       '俯仰角噪声σ', 'deg';
+                    'sigma_rdot',     '速度噪声σ',    'm/s';
+                    'scan_rate',      '扫描速率',      'rpm';
+                    'data_rate',      '数据更新率',    'Hz';
+                };
+            case 'eoir'
+                param_defs = {
+                    'max_range_clear','晴天最大距离',  'm';
+                    'max_range_haze', '薄雾最大距离',  'm';
+                    'max_range_rain', '小雨最大距离',  'm';
+                    'pd',             '检测概率',      '';
+                    'sigma_az',       '方位角噪声σ', 'deg';
+                    'sigma_el',       '俯仰角噪声σ', 'deg';
+                    'data_rate',      '帧率',          'Hz';
+                };
+            case 'esm'
+                param_defs = {
+                    'max_range',   '最大截获距离',  'm';
+                    'sensitivity', '灵敏度',        'dBm';
+                    'sigma_az',    '方位角噪声σ', 'deg';
+                    'poi',         '截获概率',      '';
+                    'data_rate',   '数据率',        'Hz';
+                };
+            case 'iff'
+                param_defs = {
+                    'max_range',          '有效距离',      'm';
+                    'response_prob',       '应答概率',      '';
+                    'error_prob',          '错误概率',      '';
+                    'sigma_range',         '距离噪声σ',    'm';
+                    'sigma_az',            '方位角噪声σ', 'deg';
+                    'interrogation_rate',  '询问速率',      'Hz';
+                };
+            case 'adsb'
+                param_defs = {
+                    'max_range',  '最大接收距离',  'm';
+                    'sigma_pos',  '位置噪声σ',    'm';
+                    'sigma_vel',  '速度噪声σ',    'm/s';
+                    'sigma_alt',  '高度噪声σ',    'm';
+                    'data_rate',  '更新率',        'Hz';
+                };
+            case 'tcas'
+                param_defs = {
+                    'max_range',   '最大监视距离', 'm';
+                    'sigma_range', '距离噪声σ',   'm';
+                    'sigma_alt',   '高度噪声σ',   'm';
+                    'ta_threshold','TA门限',       's';
+                    'ra_threshold','RA门限',       's';
+                };
+            otherwise
+                param_defs = {};
+        end
+
+        if isempty(param_defs)
+            msgbox(sprintf('传感器 %s 暂无可配置参数', slabel), '提示');
+            return;
+        end
+
+        n_params = size(param_defs, 1);
+        dlg_h = 80 + n_params * 34 + 50;
+        dlg_w = 400;
+
+        dlg = uifigure('Name', sprintf('配置 %s 参数', slabel), ...
+            'Position', [300, 200, dlg_w, dlg_h], ...
+            'Resize', 'off', 'WindowStyle', 'modal');
+        dlg_grid = uigridlayout(dlg, [n_params + 2, 3]);
+        dlg_grid.ColumnWidth = {160, 140, 60};
+        dlg_grid.RowHeight = [repmat({30}, 1, n_params), {10}, {36}];
+        dlg_grid.Padding = [12 12 12 12];
+        dlg_grid.RowSpacing = 4;
+
+        % 创建字段编辑框
+        h_edits = gobjects(n_params, 1);
+        for pi = 1:n_params
+            fname  = param_defs{pi, 1};
+            flabel = param_defs{pi, 2};
+            funit  = param_defs{pi, 3};
+
+            lbl = uilabel(dlg_grid, 'Text', sprintf('%s:', flabel), ...
+                'HorizontalAlignment', 'right');
+            lbl.Layout.Row = pi; lbl.Layout.Column = 1;
+
+            cur_val = '';
+            if isfield(cur_params, fname)
+                v = cur_params.(fname);
+                if isnumeric(v) && isscalar(v)
+                    cur_val = num2str(v);
+                end
+            end
+            ef = uieditfield(dlg_grid, 'text', 'Value', cur_val);
+            ef.Layout.Row = pi; ef.Layout.Column = 2;
+            h_edits(pi) = ef;
+
+            if ~isempty(funit)
+                uilabel(dlg_grid, 'Text', funit, 'HorizontalAlignment', 'left');
+            else
+                uilabel(dlg_grid, 'Text', '');
+            end
+            dlg_grid.Children(end).Layout.Row = pi;
+            dlg_grid.Children(end).Layout.Column = 3;
+        end
+
+        % 确认按钮
+        ok_btn = uibutton(dlg_grid, 'Text', '✔ 确认', ...
+            'BackgroundColor', [0.2, 0.7, 0.3], 'FontColor', 'white', ...
+            'ButtonPushedFcn', @(~,~) do_save_sensor_params());
+        ok_btn.Layout.Row = n_params + 2; ok_btn.Layout.Column = [1 3];
+
+        waitfor(dlg);
+
+        function do_save_sensor_params()
+            app2 = get(fig, 'UserData');
+            new_p = app2.sensor_custom_params.(sname);
+            valid = true;
+            for pi2 = 1:n_params
+                fname2 = param_defs{pi2, 1};
+                raw = get(h_edits(pi2), 'Value');
+                v = str2double(raw);
+                if isnan(v)
+                    uialert(dlg, sprintf('"%s" 输入无效，请填入数字', param_defs{pi2,2}), '输入错误');
+                    valid = false;
+                    break;
+                end
+                new_p.(fname2) = v;
+            end
+            if valid
+                app2.sensor_custom_params.(sname) = new_p;
+                set(fig, 'UserData', app2);
+                set(app2.h_progress, 'Text', sprintf('%s 参数已更新', slabel));
+                close(dlg);
+            end
+        end
+    end
+
+    % =====================================================================
+    % 地面雷达站配置弹窗
+    % =====================================================================
+
+    function cb_open_ground_radar_config(~, ~)
+        % 打开地面雷达站配置弹窗
+        app = get(fig, 'UserData');
+
+        dlg = uifigure('Name', '地面雷达站配置', ...
+            'Position', [250, 150, 560, 420], 'Resize', 'off', 'WindowStyle', 'modal');
+        dlg_grid = uigridlayout(dlg, [3, 1]);
+        dlg_grid.RowHeight = {'1x', 120, 40};
+        dlg_grid.ColumnWidth = {'1x'};
+        dlg_grid.Padding = [10 10 10 10];
+        dlg_grid.RowSpacing = 8;
+
+        % 上方: 雷达站列表
+        tbl = uitable(dlg_grid, 'RowName', {}, ...
+            'ColumnName', {'ID', '纬度(°)', '经度(°)', '高度(m)', '最大距离(km)'}, ...
+            'ColumnEditable', [false, true, true, true, true], ...
+            'ColumnWidth', {40, 90, 90, 80, 110});
+        tbl.Layout.Row = 1; tbl.Layout.Column = 1;
+
+        % 填充现有雷达站数据
+        function refresh_table()
+            gr2 = app.ground_radars;
+            if isempty(gr2)
+                tbl.Data = {};
+                return;
+            end
+            td = cell(length(gr2), 5);
+            for gi = 1:length(gr2)
+                td{gi, 1} = gr2(gi).id;
+                td{gi, 2} = gr2(gi).pos_lla(1);
+                td{gi, 3} = gr2(gi).pos_lla(2);
+                td{gi, 4} = gr2(gi).pos_lla(3);
+                td{gi, 5} = gr2(gi).params.max_range / 1000;
+            end
+            tbl.Data = td;
+        end
+        refresh_table();
+
+        % 监听表格编辑事件
+        tbl.CellEditCallback = @(src, evt) on_table_edit(src, evt);
+        function on_table_edit(src, evt)
+            app2 = get(fig, 'UserData');
+            ri = evt.Indices(1);
+            ci = evt.Indices(2);
+            new_val = evt.NewData;
+            if ~isnumeric(new_val) || isnan(new_val)
+                src.Data{ri, ci} = evt.PreviousData;
+                return;
+            end
+            switch ci
+                case 2; app2.ground_radars(ri).pos_lla(1) = new_val;
+                case 3; app2.ground_radars(ri).pos_lla(2) = new_val;
+                case 4; app2.ground_radars(ri).pos_lla(3) = new_val;
+                case 5; app2.ground_radars(ri).params.max_range = new_val * 1000;
+            end
+            set(fig, 'UserData', app2);
+            app = app2;
+        end
+
+        % 中间: 新增输入行
+        add_grid = uigridlayout(dlg_grid, [2, 6]);
+        add_grid.Layout.Row = 2; add_grid.Layout.Column = 1;
+        add_grid.RowHeight = {22, 30};
+        add_grid.ColumnWidth = {80, 80, 80, 80, 90, '1x'};
+        add_grid.Padding = [4 4 4 4];
+        add_grid.RowSpacing = 4;
+        lbl_lat2 = uilabel(add_grid, 'Text', '纬度(°)');
+        lbl_lat2.Layout.Row = 1; lbl_lat2.Layout.Column = 1;
+        lbl_lon2 = uilabel(add_grid, 'Text', '经度(°)');
+        lbl_lon2.Layout.Row = 1; lbl_lon2.Layout.Column = 2;
+        lbl_alt2 = uilabel(add_grid, 'Text', '高度(m)');
+        lbl_alt2.Layout.Row = 1; lbl_alt2.Layout.Column = 3;
+        lbl_rng2 = uilabel(add_grid, 'Text', '最大距离(km)');
+        lbl_rng2.Layout.Row = 1; lbl_rng2.Layout.Column = 4;
+        h_lat = uieditfield(add_grid, 'text', 'Value', '39.0');
+        h_lat.Layout.Row = 2; h_lat.Layout.Column = 1;
+        h_lon = uieditfield(add_grid, 'text', 'Value', '116.0');
+        h_lon.Layout.Row = 2; h_lon.Layout.Column = 2;
+        h_alt = uieditfield(add_grid, 'text', 'Value', '50');
+        h_alt.Layout.Row = 2; h_alt.Layout.Column = 3;
+        h_rng = uieditfield(add_grid, 'text', 'Value', '350');
+        h_rng.Layout.Row = 2; h_rng.Layout.Column = 4;
+        uibutton(add_grid, 'Text', '➕ 添加站', ...
+            'ButtonPushedFcn', @(~,~) do_add_station());
+        add_grid.Children(end).Layout.Row = 2; add_grid.Children(end).Layout.Column = 5;
+        uibutton(add_grid, 'Text', '🗑 删除选中', ...
+            'ButtonPushedFcn', @(~,~) do_remove_station());
+        add_grid.Children(end).Layout.Row = 2; add_grid.Children(end).Layout.Column = 6;
+
+        % 底部: 关闭按钮
+        uibutton(dlg_grid, 'Text', '✔ 关闭', ...
+            'BackgroundColor', [0.2, 0.7, 0.3], 'FontColor', 'white', ...
+            'ButtonPushedFcn', @(~,~) close(dlg));
+        dlg_grid.Children(end).Layout.Row = 3; dlg_grid.Children(end).Layout.Column = 1;
+
+        function do_add_station()
+            app2 = get(fig, 'UserData');
+            new_lat = str2double(get(h_lat, 'Value'));
+            new_lon = str2double(get(h_lon, 'Value'));
+            new_alt = str2double(get(h_alt, 'Value'));
+            new_rng = str2double(get(h_rng, 'Value'));
+            if any(isnan([new_lat, new_lon, new_alt, new_rng]))
+                uialert(dlg, '请填写有效的数值参数', '输入错误');
+                return;
+            end
+            new_id = 1;
+            if ~isempty(app2.ground_radars)
+                new_id = max([app2.ground_radars.id]) + 1;
+            end
+            sensor_cfg2 = app2.sensor_custom_params;
+            new_gr_params = sensor_cfg2.ground_radar;
+            new_gr_params.max_range = new_rng * 1000;
+            new_station = struct('id', new_id, ...
+                'pos_lla', [new_lat, new_lon, new_alt], ...
+                'params', new_gr_params);
+            if isempty(app2.ground_radars)
+                app2.ground_radars = new_station;
+            else
+                app2.ground_radars(end+1) = new_station;
+            end
+            set(fig, 'UserData', app2);
+            app = app2;
+            refresh_table();
+            set(app2.h_progress, 'Text', sprintf('已添加地面雷达站 #%d (%.1f°N, %.1f°E)', new_id, new_lat, new_lon));
+        end
+
+        function do_remove_station()
+            app2 = get(fig, 'UserData');
+            sel_rows = tbl.Selection;
+            if isempty(sel_rows) || isempty(app2.ground_radars)
+                uialert(dlg, '请先在表格中点击选择要删除的行', '提示');
+                return;
+            end
+            row = sel_rows(1);
+            if row < 1 || row > length(app2.ground_radars)
+                return;
+            end
+            del_id = app2.ground_radars(row).id;
+            app2.ground_radars(row) = [];
+            set(fig, 'UserData', app2);
+            app = app2;
+            refresh_table();
+            set(app2.h_progress, 'Text', sprintf('已删除地面雷达站 #%d', del_id));
+        end
+
+        waitfor(dlg);
+    end
+
     % =====================================================================
     % 辅助函数
     % =====================================================================
