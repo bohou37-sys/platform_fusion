@@ -728,4 +728,4 @@ draw_anim_frame(anim_data, frame_idx)
 5. **随机数可复现**：使用 `rng(seed)` 设置随机种子
 6. **每次修改后同步更新本文档的开发进度表**
 7. **GUI 必须使用传统 figure/uicontrol**，不得使用 uifigure/App Designer
-
+8. **除非指定 否则不执行 git操作

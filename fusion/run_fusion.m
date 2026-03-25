@@ -21,7 +21,7 @@ function [tracks, identity, threat] = run_fusion(preprocessed, sim_config)
 %                          .sensor_type   - 字符串, 传感器类型
 %                                           ('radar','eoir','esm','iff',
 %                                            'adsb','tcas','ground_radar')
-%                          .time          - 量测时刻 (s)
+%                          .time          - 量测时刻 (s)    
 %                          .n_detections  - 检测目标数
 %                          .detections    - struct数组, 每个检测:
 %                            .meas_type      - 量测类型字符串:
