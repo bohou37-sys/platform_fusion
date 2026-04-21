@@ -6,7 +6,7 @@ function db = target_database()
 %
 % 字段说明:
 %   .name           - 型号名称
-%   .type_code      - 类型编码 (1=战斗机,2=螺旋桨,3=直升机,4=导弹,5=无人机,6=民航)
+%   .type_code      - 类型编码 (1=战斗机,2=螺旋桨,3=直升机,4=导弹,5=无人机,6=民航) 暂定
 %   .type_name      - 类型名称
 %   .length         - 机身长度 (m)
 %   .wingspan       - 翼展 (m)
@@ -17,7 +17,7 @@ function db = target_database()
 %   .max_range_km   - 最大航程 (km)
 %   .rcs_typical    - 典型RCS (m^2)
 %   .is_military    - 是否军用
-
+%   暂定目标的参数仅供仿真使用, 不代表实际数据
     idx = 0;
 
     % AH-64 阿帕奇直升机

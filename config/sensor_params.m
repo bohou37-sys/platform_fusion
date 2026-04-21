@@ -20,28 +20,35 @@ function params = sensor_params()
     params.radar.pulse_width     = 1e-6;       % 脉冲宽度 (s)
     params.radar.prf             = 2000;       % 脉冲重复频率 (Hz)
     params.radar.noise_figure    = 4;          % 接收机噪声系数 (dB)
-    params.radar.max_range       = 200e3;      % 最大探测距离 (m)
-    params.radar.scan_rate       = 6;          % 扫描速率 (rpm)
+    params.radar.max_range       = 200e3;      % 最大探测距离 (m)  作用参数
+    params.radar.scan_rate       = 6;          % 扫描速率 (rpm)  作用参数
     params.radar.scan_mode       = 'circular'; % 扫描模式
-    params.radar.scan_az_range   = [0, 360];   % 方位扫描范围 (deg)
-    params.radar.scan_el_range   = [-5, 60];   % 俯仰扫描范围 (deg)
+    params.radar.scan_az_range   = [0, 360];   % 方位扫描范围 (deg)  作用参数
+    params.radar.scan_el_range   = [-5, 60];   % 俯仰扫描范围 (deg)  作用参数
     params.radar.pd              = 0.9;        % 检测概率
     params.radar.pfa             = 1e-6;       % 虚警概率
-    params.radar.sigma_range     = 50;         % 距离测量标准差 (m)
-    params.radar.sigma_az        = 0.5;        % 方位角测量标准差 (deg)
-    params.radar.sigma_el        = 0.8;        % 俯仰角测量标准差 (deg)
-    params.radar.sigma_rdot      = 2.0;        % 径向速度测量标准差 (m/s)
-    params.radar.data_rate       = 1;          % 数据更新率 (Hz)
+    params.radar.sigma_range     = 50;         % 距离测量标准差 (m)  作用参数
+    params.radar.sigma_az        = 0.5;        % 方位角测量标准差 (deg)  作用参数
+    params.radar.sigma_el        = 0.8;        % 俯仰角测量标准差 (deg)  作用参数
+    params.radar.sigma_rdot      = 2.0;        % 径向速度测量标准差 (m/s)  作用参数
+    params.radar.data_rate       = 1;          % 数据更新率 (Hz)  作用参数
     params.radar.install_pos     = [0, 0, 0];  % 安装位置偏移 (载体坐标系, m)
     params.radar.install_att     = [0, 0, 0];  % 安装姿态偏移 (roll, pitch, yaw, rad)
 
     %% 地面固定雷达参数 (与机载雷达类似, 但覆盖更大)
-    params.ground_radar = params.radar;
-    params.ground_radar.max_range   = 350e3;
-    params.ground_radar.scan_mode   = 'sector';
-    params.ground_radar.scan_az_range = [0, 360];
-    params.ground_radar.scan_el_range = [0, 60];
-    params.ground_radar.data_rate   = 1;
+    params.ground_radar = params.radar;           % 继承机载雷达全部字段
+    % --- 作用参数 (显式覆盖, 可在GUI地面雷达⚙对话框中配置) ---
+    params.ground_radar.max_range     = 350e3;    % 最大探测距离 (m)          作用参数
+    params.ground_radar.scan_az_range = [0, 360]; % 方位扫描范围 (deg)        作用参数
+    params.ground_radar.scan_el_range = [0, 60];  % 俯仰扫描范围 (deg)        作用参数
+    params.ground_radar.pd            = 0.9;      % 检测概率                  作用参数
+    params.ground_radar.sigma_range   = 80;       % 距离测量标准差 (m)        作用参数
+    params.ground_radar.sigma_az      = 0.8;      % 方位角测量标准差 (deg)    作用参数
+    params.ground_radar.sigma_el      = 1.0;      % 俯仰角测量标准差 (deg)    作用参数
+    params.ground_radar.sigma_rdot    = 3.0;      % 径向速度测量标准差 (m/s)  作用参数
+    params.ground_radar.data_rate     = 1;        % 数据更新率 (Hz)           作用参数
+    % --- 非作用参数继承机载雷达默认值 ---
+    params.ground_radar.scan_mode     = 'sector'; % 扫描模式 (仅标注用)
 
     %% 光电/红外参数
     params.eoir.fov_wide         = 30;         % 广角视场角 (deg)

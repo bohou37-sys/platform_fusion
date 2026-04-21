@@ -1,8 +1,6 @@
 # 空域仿真与多传感器融合追踪系统
 
-> 本文档为面向用户的快速上手与使用手册，
-> `claude.md` 为 AI 代理参考文档，包含详细架构、规范和开发进度。
-> `CODE.MD` 已废弃（可删除），信息已被 `claude.md` 覆盖。
+> 本文档为面向用户的快速上手与使用手，
 
 ## 概述
 
@@ -18,7 +16,7 @@
 - **多目标运动模型**：支持匀速(CV)、匀加速(CA)、协调转弯(CT)及组合机动模型
 - **数据预处理**：坐标系统一转换、时间同步、数据格式标准化、系统误差校正
 - **航迹融合**：支持 EKF/UKF/PF 滤波、多种数据关联和航迹融合算法
-- **综合识别**：基于 ADS-B → IFF → ESM → 航迹序列的多层级目标识别
+- **综合识别**：基于 ADS-B → IFF → ESM → 航迹序列的多层级目标识别·
 - **威胁评估**：基于目标属性、类型和运动特征的多层级威胁评估
 - **可视化**：3D 场景展示、航迹对比、传感器覆盖范围可视化
 - **性能评估**：RMSE、关联准确率、航迹管理指标、识别率等量化评估
@@ -197,6 +195,31 @@ sim_config.t_total = 300;    % 总仿真时间 (秒)
 - 数据关联：最近邻法 / JPDA / MTT
 - 航迹融合：最大似然 / 信息去相关 / 协方差交叉
 
-## 许可证
 
-本项目仅供学术研究与内部使用。
+仿真开始
+   │
+   ▼
+run_ground_truth()  ← 预计算所有步轨迹 (离线, 一次性)
+   │
+   ▼
+for k = 1 : n_steps
+   │
+   ├─ 查表取得 ownship_state(k)
+   │
+   ├─ run_sensor_models()      ← 每个传感器内部判断 data_rate 是否刷新
+   ├─ run_ground_radar_models() ← 同上
+   │         ↓ 合并
+   │   all_sensor_meas(k)
+   │
+   ├─ run_preprocessing()  → preprocessed   (目前透传占位)
+   ├─ run_fusion()         → tracks/identity/threat  (目前加噪ground_truth占位)
+   │
+   └─ 存入 history{k}
+
+仿真结束
+   │
+   ▼
+compute_fusion_metrics()  ← 批量评估全部history
+   │
+   ▼
+show_fusion_evaluation() + animate_trajectories()

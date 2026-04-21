@@ -12,6 +12,13 @@ function sim_config = default_sim_config()
     sim_config.n_steps     = sim_config.t_total / sim_config.dt; % 总步数
 
     % 坐标系配置
+   % 真实轨迹生成: WGS-84(经纬高) → ECEF 存储
+   % 绘图时:        ECEF → NED → ENU(交换N/E分量, 翻转D)
+
+   % own_n = ned;
+   % own_n(1,:) = ned(2,:);   % E = ned(2)
+   % own_n(2,:) = ned(1,:);   % N = ned(1)
+   % own_n(3,:) = -ned(3,:);  % U = -ned(3)
     sim_config.coord_sys   = 'ECEF';             % 基准坐标系
     sim_config.ref_lla     = [39.0, 116.0, 0];   % 参考原点 WGS-84 [lat(deg), lon(deg), alt(m)]
 

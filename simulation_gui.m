@@ -58,6 +58,8 @@ function simulation_gui()
     % 地面雷达站列表 (可在GUI中配置)
     default_cfg = default_sim_config();
     app.ground_radars = default_cfg.ground_radars;
+    % 协作机载平台列表 (可在GUI中配置)
+    app.other_platforms = [];  % struct数组, 每项含 id/name/pos_lla/vel_ned等字段
 
     % ===== 创建主窗口 =====
     fig = uifigure('Name', '空域仿真与多传感器融合追踪系统', ...
@@ -121,7 +123,7 @@ function simulation_gui()
     own_panel.Layout.Row = 2;
     own_grid = uigridlayout(own_panel, [5, 6]);
     own_grid.ColumnWidth = {60, 70, 60, 70, 60, 70};
-    own_grid.RowHeight = {22, 22, 22, 22, 80};
+    own_grid.RowHeight = {22, 22, 22, 22, 105};
     own_grid.Padding = [8 8 12 10];
     own_grid.ColumnSpacing = 8;
 
@@ -175,10 +177,10 @@ function simulation_gui()
 
     own_lbl_sensors = uilabel(own_grid, 'Text', '传感器:', 'HorizontalAlignment', 'left');
     own_lbl_sensors.Layout.Row = 5; own_lbl_sensors.Layout.Column = 1;
-    sensor_grid = uigridlayout(own_grid, [3, 6]);
+    sensor_grid = uigridlayout(own_grid, [4, 6]);
     sensor_grid.Layout.Row = 5;
     sensor_grid.Layout.Column = [2 6];
-    sensor_grid.RowHeight = {24, 22, 24};
+    sensor_grid.RowHeight = {24, 22, 24, 24};
     sensor_grid.ColumnWidth = {'1x', '1x', '1x', '1x', '1x', '1x'};
     sensor_grid.Padding = [4 2 4 2];
     sensor_grid.RowSpacing = 2;
@@ -202,6 +204,13 @@ function simulation_gui()
         'Tooltip', '配置地面固定雷达站位置与参数');
     gr_cfg_btn.Layout.Row = 3;
     gr_cfg_btn.Layout.Column = [1 6];
+    % 协作机载平台配置按钮 (第4行)
+    oplt_cfg_btn = uibutton(sensor_grid, 'Text', '🛩 协作平台配置...', ...
+        'ButtonPushedFcn', @cb_open_other_platforms_config, ...
+        'FontSize', 9, 'FontColor', [0.2, 0.5, 0.0], ...
+        'Tooltip', '配置其他协作机载平台及其传感器');
+    oplt_cfg_btn.Layout.Row = 4;
+    oplt_cfg_btn.Layout.Column = [1 6];
 
     % ----- 目标配置区域 -----
     tgt_panel = uipanel(left_panel, 'Title', '目标配置', 'FontSize', 10, 'Scrollable', 'on');
@@ -550,10 +559,10 @@ function simulation_gui()
             app.targets(end+1) = tgt;
         end
         update_target_listbox(app);
-        
+
         % 添加后自动选中新目标
         set(app.h_target_list, 'Value', length(app.targets));
-        
+
         set(fig, 'UserData', app);
     set(app.h_progress, 'Text', ...
             sprintf('已添加目标 %d: %s', tgt.id, tgt.model_name));
@@ -568,16 +577,16 @@ function simulation_gui()
         end
         removed_name = app.targets(idx).model_name;
         app.targets(idx) = [];
-        
+
         % 更新列表显示
         update_target_listbox(app);
-        
+
         % 设置选中项 (必须在update_target_listbox之后, 且只有非空列表才设置)
         if ~isempty(app.targets)
             new_idx = min(idx, length(app.targets));
             set(app.h_target_list, 'Value', new_idx);
         end
-        
+
         set(fig, 'UserData', app);
     set(app.h_progress, 'Text', sprintf('已删除目标: %s', removed_name));
     end
@@ -593,10 +602,10 @@ function simulation_gui()
         tgt = read_target_params(app, old_id);
         app.targets(idx) = tgt;
         update_target_listbox(app);
-        
+
         % 更新后保持选中当前项
         set(app.h_target_list, 'Value', idx);
-        
+
         set(fig, 'UserData', app);
     set(app.h_progress, 'Text', ...
             sprintf('已更新目标 %d: %s', tgt.id, tgt.model_name));
@@ -606,12 +615,12 @@ function simulation_gui()
         % 选中目标列表中的项时, 填充编辑区
         app = get(fig, 'UserData');
         idx = get(app.h_target_list, 'Value');
-        
+
         % 检查有效性: idx必须是标量且在有效范围内
         if isempty(app.targets) || isempty(idx) || ~isscalar(idx) || idx < 1 || idx > length(app.targets)
             return;
         end
-        
+
         tgt = app.targets(idx);
         % 填充各控件
         db_idx = find(strcmp(app.db_names, tgt.model_name), 1);
@@ -687,14 +696,14 @@ function simulation_gui()
 
         % 读取日志级别 (1=关闭, 2=错误, 3=警告, 4=信息, 5=调试)
         log_level = get(app.h_log_level, 'Value');
-        
+
         % 读取仿真参数
     t_total = str2double(get(app.h_sim_time, 'Value'));
     dt_val  = str2double(get(app.h_sim_dt, 'Value'));
     seed    = str2double(get(app.h_rng_seed, 'Value'));
 
         log_msg(log_level, 4, sprintf('[INFO] 开始仿真配置: t=%.1fs, dt=%.2fs, seed=%d', t_total, dt_val, seed));
-        
+
         if isnan(t_total) || isnan(dt_val) || isnan(seed)
             errordlg('仿真参数输入无效!', '参数错误');
             return;
@@ -740,8 +749,9 @@ function simulation_gui()
         ownship = create_ownship(own_pos_lla, own_vel_ned, own_attitude, ...
                                  selected_sensors, own_motion, []);
 
-        % 更新参考原点为本机初始位置
-        sim_config.ref_lla = own_pos_lla;
+        % 更新参考原点为本机水平位置, 高度固定为海平面(0m)
+        % 注意: ref_lla高度必须为0, 否则飞行高度低于本机的目标ENU Z轴为负值
+        sim_config.ref_lla = [own_lat, own_lon, 0];
 
         % 读取omega
     own_omega = str2double(get(app.h_own_omega, 'Value'));
@@ -765,6 +775,28 @@ function simulation_gui()
 
         % 地面雷达站配置 (使用GUI中配置的站点)
         sim_config.ground_radars = app.ground_radars;
+
+        % 协作机载平台轨迹生成
+        sim_config.other_platform_gt = [];
+        if ~isempty(app.other_platforms)
+            n_op = length(app.other_platforms);
+            op_gt_arr = struct('id', cell(1, n_op), 'name', cell(1, n_op), ...
+                               'traj', cell(1, n_op), 'affiliation', cell(1, n_op));
+            for opi = 1:n_op
+                op = app.other_platforms(opi);
+                op_entity = create_ownship(op.pos_lla, op.vel_ned, [0,0,0], ...
+                    op.sensors, op.motion_model, []);
+                op_entity.omega = op.omega;
+                if isfield(op, 'acc_ned')
+                    op_entity.acc_ned = op.acc_ned;
+                end
+                op_gt_arr(opi).id          = op.id;
+                op_gt_arr(opi).name        = op.name;
+                op_gt_arr(opi).traj        = generate_trajectory(op_entity, sim_config);
+                op_gt_arr(opi).affiliation = op.affiliation;
+            end
+            sim_config.other_platform_gt = op_gt_arr;
+        end
 
         % 设置运行状态
         app.sim_running = true;
@@ -815,6 +847,25 @@ function simulation_gui()
                 ground_meas = run_ground_radar_models(ground_truth, sim_config, t, k);
                 results.ground_radar_meas_history{k} = ground_meas;
 
+                % 协作机载平台传感器仿真
+                other_platform_meas_k   = {};
+                other_platform_states_k = {};
+                if ~isempty(sim_config.other_platform_gt)
+                    for opi = 1:length(sim_config.other_platform_gt)
+                        og = sim_config.other_platform_gt(opi);
+                        op_state = struct( ...
+                            'pos_ecef', og.traj.pos_ecef(:, k)', ...
+                            'pos_lla',  og.traj.pos_lla(:, k)', ...
+                            'vel_ecef', og.traj.vel_ecef(:, k)', ...
+                            'attitude', [0, 0, 0], ...
+                            'sensors',  {app.other_platforms(opi).sensors}, ...
+                            'time', t, 'step', k);
+                        op_meas = run_sensor_models(ground_truth, op_state, sensor_config, t, k);
+                        other_platform_meas_k{end+1}   = op_meas; %#ok<AGROW>
+                        other_platform_states_k{end+1} = op_state; %#ok<AGROW>
+                    end
+                end
+
                 % 汇总所有量测
                 if ~isempty(ground_meas)
                     all_sensor_meas = [all_sensor_meas, ground_meas];
@@ -823,6 +874,9 @@ function simulation_gui()
 
                 % 第3层 数据预处理
                 preprocessed = run_preprocessing(all_sensor_meas, ownship_state, sim_config);
+                % 附加协作平台量测 (供体系级融合使用)
+                preprocessed.other_platform_meas   = other_platform_meas_k;
+                preprocessed.other_platform_states = other_platform_states_k;
 
                 % 第4层 融合处理 (占位)
                 [tracks, identity, threat] = run_fusion(preprocessed, sim_config);
@@ -900,7 +954,15 @@ function simulation_gui()
                 t_total, n_steps, ground_truth.n_targets, total_detections));
 
         catch me
-            errordlg(sprintf('仿真错误: %s', me.message), '运行错误');
+            % 构建包含完整调用栈的详细错误信息
+            stack_info = '';
+            for err_si = 1:min(length(me.stack), 8)
+                stack_info = [stack_info, sprintf('\n  [%s 第%d行]', me.stack(err_si).name, me.stack(err_si).line)]; %#ok<AGROW>
+            end
+            full_msg = sprintf('仿真错误: %s%s', me.message, stack_info);
+            % 打印完整错误报告到命令行，便于调试
+            fprintf('[仿真错误] %s\n', me.getReport('extended', 'hyperlinks', 'off'));
+            errordlg(full_msg, '运行错误');
             set(app.h_progress, 'Text', sprintf('错误: %s', me.message));
         end
 
@@ -954,15 +1016,15 @@ function simulation_gui()
             errordlg('没有可导出的仿真结果! 请先运行仿真.', '导出错误');
             return;
         end
-        
+
         % 让用户选择导出格式
         choice = questdlg('选择导出格式:', '导出仿真结果', ...
             'MAT (MATLAB)', 'JSON', '两者都要', 'MAT (MATLAB)');
-        
+
         if isempty(choice)
             return;  % 用户取消
         end
-        
+
         % 保存MAT格式
         if strcmp(choice, 'MAT (MATLAB)') || strcmp(choice, '两者都要')
             [filename, pathname] = uiputfile('*.mat', '保存仿真结果 (MAT)', 'sim_results.mat');
@@ -973,7 +1035,7 @@ function simulation_gui()
                     sprintf('MAT已保存: %s', filename));
             end
         end
-        
+
         % 保存JSON格式
         if strcmp(choice, 'JSON') || strcmp(choice, '两者都要')
             [filename, pathname] = uiputfile('*.json', '保存仿真结果 (JSON)', 'sim_results.json');
@@ -1021,6 +1083,8 @@ function simulation_gui()
 
         % 地面雷达站配置
         cfg.ground_radars = app.ground_radars;
+        % 协作机载平台配置
+        cfg.other_platforms = app.other_platforms;
 
         % 目标列表 (保存目标的关键参数)
         cfg.n_targets = length(app.targets);
@@ -1045,11 +1109,11 @@ function simulation_gui()
         % 选择导出格式
         choice = questdlg('选择导出格式:', '保存配置', ...
             'MAT (MATLAB)', 'JSON', '两者都要', 'MAT (MATLAB)');
-        
+
         if isempty(choice)
             return;
         end
-        
+
         % 保存MAT格式
         if strcmp(choice, 'MAT (MATLAB)') || strcmp(choice, '两者都要')
             default_name = sprintf('sim_config_%s.mat', datestr(now, 'yyyymmdd_HHMMSS'));
@@ -1061,7 +1125,7 @@ function simulation_gui()
                     sprintf('MAT配置已保存: %s', filename));
             end
         end
-        
+
         % 保存JSON格式
         if strcmp(choice, 'JSON') || strcmp(choice, '两者都要')
             default_name = sprintf('sim_config_%s.json', datestr(now, 'yyyymmdd_HHMMSS'));
@@ -1134,6 +1198,10 @@ function simulation_gui()
         % 恢复地面雷达站配置
         if isfield(cfg, 'ground_radars') && ~isempty(cfg.ground_radars)
             app.ground_radars = cfg.ground_radars;
+        end
+        % 恢复协作机载平台配置
+        if isfield(cfg, 'other_platforms')
+            app.other_platforms = cfg.other_platforms;
         end
 
         % 目标数量（兼容旧配置）
@@ -1263,7 +1331,7 @@ function simulation_gui()
 
     % 更新传感器统计表
     app = update_sensor_stats_table(app, app.results, new_frame);
-        
+
         % 更新传感器覆盖范围 (如果有显示)
         if ~isempty(app.results)
             own_pos_enu = app.anim_data.own_enu(:, new_frame);
@@ -1271,7 +1339,7 @@ function simulation_gui()
             selected_sensors = app.results.ownship.sensors;
             update_sensor_ranges(app, own_pos_enu, sensor_config, selected_sensors);
         end
-        
+
         drawnow limitrate;
     end
 
@@ -1311,7 +1379,7 @@ function simulation_gui()
 
     % 更新传感器统计表
     app = update_sensor_stats_table(app, app.results, val);
-        
+
         % 更新传感器覆盖范围
         if ~isempty(app.results)
             own_pos_enu = app.anim_data.own_enu(:, val);
@@ -1346,17 +1414,17 @@ function simulation_gui()
         if isempty(app.anim_data) || isempty(app.results)
             return;
         end
-        
+
         % 获取当前帧和本机位置
         frame_idx = app.playback_frame;
         own_pos_enu = app.anim_data.own_enu(:, frame_idx);
-        
+
         % 获取传感器参数
         sensor_config = app.sensor_custom_params;
-        
+
         % 获取选中的传感器
         selected_sensors = app.results.ownship.sensors;
-        
+
         % 更新传感器覆盖显示
         update_sensor_ranges(app, own_pos_enu, sensor_config, selected_sensors);
     end
@@ -1458,14 +1526,14 @@ function simulation_gui()
 
         % 创建字段编辑框
         h_edits = gobjects(n_params, 1);
-        for pi = 1:n_params
-            fname  = param_defs{pi, 1};
-            flabel = param_defs{pi, 2};
-            funit  = param_defs{pi, 3};
+        for pdi = 1:n_params
+            fname  = param_defs{pdi, 1};
+            flabel = param_defs{pdi, 2};
+            funit  = param_defs{pdi, 3};
 
             lbl = uilabel(dlg_grid, 'Text', sprintf('%s:', flabel), ...
                 'HorizontalAlignment', 'right');
-            lbl.Layout.Row = pi; lbl.Layout.Column = 1;
+            lbl.Layout.Row = pdi; lbl.Layout.Column = 1;
 
             cur_val = '';
             if isfield(cur_params, fname)
@@ -1475,15 +1543,15 @@ function simulation_gui()
                 end
             end
             ef = uieditfield(dlg_grid, 'text', 'Value', cur_val);
-            ef.Layout.Row = pi; ef.Layout.Column = 2;
-            h_edits(pi) = ef;
+            ef.Layout.Row = pdi; ef.Layout.Column = 2;
+            h_edits(pdi) = ef;
 
             if ~isempty(funit)
                 uilabel(dlg_grid, 'Text', funit, 'HorizontalAlignment', 'left');
             else
                 uilabel(dlg_grid, 'Text', '');
             end
-            dlg_grid.Children(end).Layout.Row = pi;
+            dlg_grid.Children(end).Layout.Row = pdi;
             dlg_grid.Children(end).Layout.Column = 3;
         end
 
@@ -1735,7 +1803,7 @@ function simulation_gui()
             items{end+1} = sprintf('[%d] %s | %s | %s | Alt=%.0fm', ...
                 t.id, t.model_name, t.type_name_en, a_str, t.pos_lla(3)); %#ok<AGROW>
         end
-        
+
         % 更新列表项
         app_data.h_target_list.Items = items;
         app_data.h_target_list.ItemsData = 1:length(items);
@@ -1978,7 +2046,7 @@ function simulation_gui()
         %   own_pos_enu - 本机当前ENU位置 [3x1]
         %   sensor_config - 传感器参数配置
         %   selected_sensors - 本机已选传感器列表 cell array
-        
+
         if isempty(app_data) || ~isfield(app_data, 'h_axes2d') || ~ishandle(app_data.h_axes2d)
             return;
         end
@@ -2054,16 +2122,16 @@ function simulation_gui()
         %   sensor_type - 传感器类型字符串
         %   own_pos_enu - 本机ENU位置 [3x1]
         %   sensor_config - 传感器参数配置
-        
+
         % 获取传感器参数和颜色
         params = sensor_config.(sensor_type);
-        
+
         % 传感器显示名称
         sensor_names_cn = struct('radar', '雷达', 'eoir', '光电', ...
                                 'esm', 'ESM', 'iff', 'IFF', ...
                                 'adsb', 'ADS-B', 'tcas', 'TCAS');
         display_name = sensor_names_cn.(sensor_type);
-        
+
         % 根据传感器类型确定范围和颜色
         switch sensor_type
             case 'radar'
@@ -2071,48 +2139,48 @@ function simulation_gui()
                 color = [1, 0, 0];  % 红色
                 line_style = '-';
                 line_width = 2;
-                
+
             case 'eoir'
                 max_range = params.max_range_clear;
                 color = [0, 0.8, 0];  % 绿色
                 line_style = '-';
                 line_width = 2;
-                
+
             case 'esm'
                 max_range = 400e3;  % 400km
                 color = [0, 0, 1];  % 蓝色
                 line_style = '--';
                 line_width = 1.5;
-                
+
             case 'iff'
                 max_range = 350e3;  % 350km
                 color = [1, 1, 0];  % 黄色
                 line_style = '--';
                 line_width = 1.5;
-                
+
             case 'adsb'
                 max_range = 370e3;  % 370km (200 NM)
                 color = [0, 0.8, 0.8];  % 青色
                 line_style = ':';
                 line_width = 1.5;
-                
+
             case 'tcas'
                 max_range = 70e3;  % 70km
                 color = [1, 0, 1];  % 品红色
                 line_style = ':';
                 line_width = 1.5;
         end
-        
+
         % 绘制2D圆圈
         theta = linspace(0, 2*pi, 100);
         x_circle = own_pos_enu(1) + max_range * cos(theta);  % E
         y_circle = own_pos_enu(2) + max_range * sin(theta);  % N
-        
+
         % 显示在图例中
         h2d = plot(app_data.h_axes2d, x_circle, y_circle, ...
             'Color', color, 'LineStyle', line_style, 'LineWidth', line_width, ...
             'DisplayName', sprintf('%s (%.0fkm)', display_name, max_range/1000));
-        
+
         % 保存句柄
         if ~isfield(app_data.sensor_range_handles_2d, sensor_type)
             app_data.sensor_range_handles_2d.(sensor_type) = [];
@@ -2155,7 +2223,7 @@ function simulation_gui()
         fprintf(fid, '    "total_time_s": %.1f,\n', results.sim_config.t_total);
         fprintf(fid, '    "ref_lla": [%.6f, %.6f, %.1f]\n', results.sim_config.ref_lla);
         fprintf(fid, '  },\n');
-        
+
         % 传感器检测统计
         fprintf(fid, '  "sensor_statistics": {\n');
         total_det = 0;
@@ -2183,7 +2251,7 @@ function simulation_gui()
             end
         end
         fprintf(fid, '  },\n');
-        
+
         % 轨迹摘要
         fprintf(fid, '  "trajectory_summary": {\n');
         fprintf(fid, '    "ownship": {\n');
@@ -2218,7 +2286,7 @@ function simulation_gui()
     end
 
     function export_config_to_json(cfg, filepath)
-        % 将GUI配置导出为JSON格式 
+        % 将GUI配置导出为JSON格式
         fid = fopen(filepath, 'w', 'n', 'UTF-8');
         if fid < 0
             return;
@@ -2377,5 +2445,114 @@ function simulation_gui()
         end
     end
 
-end
+    % =========================================================
+    function cb_open_other_platforms_config(~, ~)
+    % 协作机载平台配置对话框
+    % 允许添加/删除协同平台, 每台平台可配置位置/速度/运动模型/传感器/属性
+        app2 = get(fig, 'UserData');
+        dlg = uifigure('Name', '协作机载平台配置', 'Position', [200, 150, 820, 480], ...
+            'Modal', true, 'Color', [0.95, 0.95, 0.95]);
 
+        dg = uigridlayout(dlg, [2, 1]);
+        dg.RowHeight = {'1x', 50};
+        dg.Padding   = [12 12 12 12];
+
+        % ----- 表格区域 -----
+        col_names = {'ID', '名称', '纬度(°)', '经度(°)', '高度(m)', ...
+                     'Vn(m/s)', 'Ve(m/s)', 'Vd(m/s)', '运动模型', ...
+                     '传感器(逗号分隔)', '敌我属性'};
+        col_fmt = {'numeric','char','numeric','numeric','numeric', ...
+                   'numeric','numeric','numeric', ...
+                   {'CV','CA','CT'}, 'char', ...
+                   {'hostile','friendly','civil','unknown'}};
+        col_edit = true(1, 11);
+        col_w    = {40, 70, 70, 70, 65, 60, 60, 60, 65, 130, 80};
+
+        % 将当前 other_platforms 转换为 cell data
+        n_op = length(app2.other_platforms);
+        tdata = {};
+        for opi = 1:n_op
+            op = app2.other_platforms(opi);
+            affil_str_map = containers.Map({1,2,3,0}, {'hostile','friendly','civil','unknown'});
+            tdata(end+1, :) = { ...
+                op.id, op.name, op.pos_lla(1), op.pos_lla(2), op.pos_lla(3), ...
+                op.vel_ned(1), op.vel_ned(2), op.vel_ned(3), ...
+                op.motion_model, strjoin(op.sensors, ','), ...
+                affil_str_map(op.affiliation)}; %#ok<AGROW>
+        end
+
+        ht = uitable(dg, 'ColumnName', col_names, 'ColumnFormat', col_fmt, ...
+            'ColumnEditable', col_edit, 'ColumnWidth', col_w, ...
+            'Data', tdata, 'RowName', {});
+        ht.Layout.Row = 1;
+
+        % ----- 按钮区域 -----
+        btn_grid = uigridlayout(dg, [1, 4]);
+        btn_grid.ColumnWidth = {100, 100, '1x', 120};
+        btn_grid.RowHeight   = {36};
+        btn_grid.Layout.Row  = 2;
+
+        uibutton(btn_grid, 'Text', '➕ 添加平台', 'ButtonPushedFcn', @cb_oplt_add);
+        uibutton(btn_grid, 'Text', '➖ 删除选中', 'ButtonPushedFcn', @cb_oplt_remove);
+        uilabel(btn_grid, 'Text', '');  % 占位
+        uibutton(btn_grid, 'Text', '✔ 确认关闭', 'ButtonPushedFcn', @cb_oplt_close, ...
+            'FontColor', [0.1, 0.4, 0.1]);
+
+        function cb_oplt_add(~, ~)
+            d = ht.Data;
+            next_id = size(d, 1) + 1;
+            d(end+1, :) = {next_id, sprintf('PLT-%d', next_id), ...
+                39.5, 116.5, 8000, 200, 50, 0, 'CV', 'radar,iff', 'friendly'};
+            ht.Data = d;
+        end
+
+        function cb_oplt_remove(~, ~)
+            sel = ht.Selection;
+            if isempty(sel), return; end
+            rows = unique(sel(:, 1));
+            d    = ht.Data;
+            d(rows, :) = [];
+            % 重新编号 ID
+            for ri = 1:size(d, 1)
+                d{ri, 1} = ri;
+            end
+            ht.Data = d;
+        end
+
+        function cb_oplt_close(~, ~)
+            d = ht.Data;
+            ops = [];
+            affil_map = struct('hostile', 1, 'friendly', 2, 'civil', 3, 'unknown', 0);
+            for ri = 1:size(d, 1)
+                if isempty(d{ri, 2}), continue; end
+                op_s           = struct();
+                op_s.id        = d{ri, 1};
+                op_s.name      = d{ri, 2};
+                op_s.pos_lla   = [d{ri,3}, d{ri,4}, d{ri,5}];
+                op_s.vel_ned   = [d{ri,6}, d{ri,7}, d{ri,8}];
+                op_s.motion_model = d{ri, 9};
+                op_s.omega     = 0;
+                op_s.acc_ned   = [0, 0, 0];
+                sens_str = strtrim(strsplit(d{ri, 10}, ','));
+                op_s.sensors   = sens_str(~cellfun(@isempty, sens_str));
+                affil_k        = d{ri, 11};
+                if isfield(affil_map, affil_k)
+                    op_s.affiliation = affil_map.(affil_k);
+                else
+                    op_s.affiliation = 2;
+                end
+                if isempty(ops)
+                    ops = op_s;
+                else
+                    ops(end+1) = op_s; %#ok<AGROW>
+                end
+            end
+            app2 = get(fig, 'UserData');
+            app2.other_platforms = ops;
+            set(fig, 'UserData', app2);
+            close(dlg);
+        end
+    end
+    % =========================================================
+
+end

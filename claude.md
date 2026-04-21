@@ -568,7 +568,7 @@ IFF询问应答:
 | 时间同步 | `preprocessing/time_sync.m` | 🔲 占位 | 内插/外推/最近邻 |
 | 数据格式统一 | `preprocessing/data_format_unify.m` | 🔲 占位 | 异构量测→标准结构体 |
 | 误差校正 | `preprocessing/error_correction.m` | 🔲 占位 | 安装偏差/姿态漂移/大气折射 |
-| 预处理主函数 | `preprocessing/run_preprocessing.m` | 🔲 占位 | 透传实现, 接口已定义 |
+| 预处理主函数 | `preprocessing/run_preprocessing.m` | 🔲 占位 | 透传+量测分离(onboard/ground_radar) |
 | 航迹起始 | `fusion/track_initiation.m` | 🔲 占位 | 单点/两点/交叉定位起始 |
 | 数据关联 | `fusion/data_association.m` | 🔲 占位 | GNN/JPDA/MHT, 马氏距离+Hungarian |
 | 状态估计 | `fusion/state_estimation.m` | 🔲 占位 | EKF/UKF/PF, CV预测占位 |
@@ -576,27 +576,39 @@ IFF询问应答:
 | 航迹管理 | `fusion/track_management.m` | 🔲 占位 | M/N确认+删除+合并逻辑 |
 | 综合识别 | `fusion/identification.m` | 🔲 占位 | ADS-B→IFF→ESM→航迹4级识别 |
 | 威胁评估 | `fusion/threat_assessment.m` | 🔲 占位 | 属性→类型→航迹3阶段评估 |
-| 融合主函数 | `fusion/run_fusion.m` | 🔲 占位 | 透传实现, 接口已定义 |
+| **平台内融合** | `fusion/run_platform_fusion.m` | ✅ 接口定义 | 6种机载传感器→platform_tracks |
+| **体系级融合** | `fusion/run_system_fusion.m` | ✅ 接口定义 | platform_tracks+地面雷达+**协作平台航迹**→system_tracks |
+| **综合识别主控** | `fusion/run_identification.m` | ✅ 接口定义 | 4级识别: ADS-B>IFF>ESM>航迹推断 |
+| **威胁评估主控** | `fusion/run_threat_assessment.m` | ✅ 接口定义 | 三阶段评估→0-4级+告警 |
+| 融合主函数 | `fusion/run_fusion.m` | ✅ 更新 | 4模块串行调度器+**协作平台分平台融合** |
 | 融合RMSE | `evaluation/compute_fusion_metrics.m` | ✅ 已完成 | 按航迹+全局RMSE |
-| 3D可视化 | `visualization/plot_3d_scene.m` | ✅ 已完成 | ENU坐标系绘制 (静态) |
-| 2D俯视图 | `visualization/plot_2d_overhead.m` | ✅ 已完成 | 上帝视角+距离标尺 (静态) |
-| 动画初始化 | `visualization/animate_trajectories.m` | ✅ 已完成 | 预计算ENU+动态句柄 |
-| 动画帧绘制 | `visualization/draw_anim_frame.m` | ✅ 已完成 | 高效更新XData/YData/ZData |
-| 仿真主入口 | `main_simulation.m` | ✅ 已完成 | 命令行版本 |
-| 仿真GUI | `simulation_gui.m` | ✅ 已完成 | uifigure版, CA加速度+动画回放+传感器覆盖 |
+| 动画初始化 | `visualization/animate_trajectories.m` | ✅ 已完成 | 预计算ENU+动态句柄+地面雷达站可视化(修复高度偏移BUG)+协作平台轨迹显示 |
+| 动画帧绘制 | `visualization/draw_anim_frame.m` | ✅ 已完成 | 高效更新XData/YData/ZData+协作平台动画 |
+| 仿真GUI | `simulation_gui.m` | ✅ 已完成 | uifigure版, CA加速度+动画回放+传感器覆盖+**协作平台配置界面** |
 | 典型场景 | `scenarios/scenario_dense_airspace.m` | ✅ 已完成 | 5目标场景 (B737/F-16/P-3C/BrahMos/MQ-9) |
 
 ### 当前开发阶段
 **Phase 1: 场景生成仿真** ✅ 已完成
 - 真相层（第1层）全部完成：运动模型(CV/CA/CT)、坐标转换(8个函数)、轨迹生成
 - 传感器模型层（第2层）全部完成：6种传感器仿真
-- 命令行仿真主入口 `main_simulation.m` 已验证通过 (300s, 3000步, 5目标)
 - GUI主控 `simulation_gui.m` 已完成 (含CA加速度配置+回放控制)
 - 3D/2D可视化完成: 静态绘制 + 动画回放 (animate_trajectories + draw_anim_frame)
 
-**Phase 2: 数据预处理与融合** ← 当前阶段
-- 目标：完成预处理层（第3层）和融合层（第4层）
-- 重点：坐标统一、时间同步、航迹起始、数据关联、状态滤波
+**Phase 2: 数据预处理与融合** ← 当前阶段 (接口已全部定义)
+- 4模块融合架构已确立: 平台内融合→体系级融合→综合识别→威胁评估
+- run_fusion.m 已重构为4模块串行调度器, 协作平台分别调用run_platform_fusion后汇入run_system_fusion
+- run_system_fusion.m 第4参数改为正式命名参数 `other_platform_tracks`
+- animate_trajectories.m 修复了地面雷达站3D标记在高空本机场景下不可见的BUG (gz=-7950m→固定pole_h)
+- animate_trajectories.m + draw_anim_frame.m 已支持协作平台轨迹可视化与动画回放
+- simulation_gui.m 新增"🛩 协作平台配置..."按钮+配置对话框, 协作平台传感器仿真数据接入体系级融合
+- run_preprocessing.m 已增加 .onboard_meas / .ground_radar_meas 量测分离
+- animate_trajectories.m 2D地面雷达图例: 修复 `ishandle(gobjects(0))` 返回空数组导致 `&&` 报"输入必须为标量"的隐患: `h_gr_first` 改为在 `if ~isempty(gr_enu)` 块外初始化为 `[]`, 图例检查改为 `~isempty(h_gr_first) && ishandle(h_gr_first)`
+- **`pi` 变量遮蔽修复**: `animate_trajectories.m`/`draw_anim_frame.m`/`simulation_gui.m`/`run_fusion.m` 中所有 `for pi = 1:n_oplt` 等循环变量统一重命名为 `opi`/`pdi`，避免遮蔽 MATLAB 内置常量 `pi`（当 `n_oplt>0` 时会导致 `linspace(0, 2*pi, 180)` 使用错误的圆周率值）
+- **错误诊断增强**: `simulation_gui.m` catch块现在显示完整调用栈（最多8帧）并通过 `me.getReport` 将完整错误栈输出到 MATLAB 命令行，便于定位深层错误源
+- **坐标轴范围防护**: `animate_trajectories.m` 中 `xlims`/`ylims`/`zlims` 设置后增加有限性检查，若包含 NaN/Inf 或下界≥上界则使用安全默认值
+- simulation_gui.m catch块强化: 错误弹窗现输出 `函数名 第N行` 定位信息, 便于定位异常来源
+- **负高度航迹修复**: `simulation_gui.m` 中 `sim_config.ref_lla` 高度由本机飞行高度改为固定 0m（海平面），确保所有航迹ENU Z坐标 = 绝对海拔高度，低于本机高度的目标不再显示为负值
+- 待实现: 坐标统一、时间同步、航迹起始、数据关联(GNN/JPDA)、EKF/UKF滤波
 
 ---
 
@@ -716,3 +728,30 @@ draw_anim_frame(anim_data, frame_idx)
 6. **每次修改后同步更新本文档的开发进度表**
 7. **GUI 使用 uifigure/uigridlayout**，配合 App Designer 风格组件 (uidropdown/uieditfield/uicheckbox 等)
 8. **除非指定 否则不执行 git操作
+
+## 15. 客户确认项（Initial Client Confirmations）
+
+为确保项目在航迹融合与威胁评估两大目标上与甲方期望一致，请甲方优先确认以下事项，并尽量提供示例数据或文档：
+
+- **项目优先级与成功指标**：确认主要目标（例如以航迹融合精度为主或以威胁评估为主）以及验收门槛（RMSE、关联准确率、识别率、最大允许延迟等）。
+- **输出格式与接口**：确认结果交付格式（`.mat`、`.json`等）、字段规范、API/文件路径与更新频率、所用坐标系（ECEF/NED/WGS-84）。
+- **传感器清单及参数**：提供将用于融合的全部传感器列表与参数（max_range、噪声/std、数据率、波束等），或确认由我方使用 `config/sensor_params.m` 中的默认值。
+- **真相数据与标注**：是否提供地面真相/标签用于验证；若有，请给出格式样例、时间对齐方式与目标ID映射规则。
+- **实时要求与性能目标**：确认是否需要在线实时处理（最大端到端延迟、吞吐目标、并发航迹数），以及拟运行的硬件环境（CPU/GPU/内存）。
+- **场景与目标配置**：确认需要验证的场景类型、场景数量、目标数量与分布、仿真时长和是否固定随机种子以保证可复现。
+- **威胁评估规则与策略**：提供现有威胁判定规则、门限、权重或授权我方按需求设计并给出示例判决用例。
+- **验收测试集与基线**：是否有参考基线或历史结果作为对比；若无，请定义验收测试用例（关键场景与指标阈值）。
+- **数据共享与安全级别**：数据分类（例如机密/受限/公开）、传输方式、脱敏/加密要求与访问权限控制。
+- **坐标与单位约定**：明确使用的坐标系与单位（距离 m、速度 m/s、角度 deg 或 rad、时间 s），及时间基准（UTC/local）。
+- **缺失/故障行为**：当部分传感器暂不可用或丢失时的期望系统行为（降级策略/回退规则）。
+- **随机性与复现性**：是否需要固定 `rng` seed 并保存以便复现试验结果。
+- **外部数据库与编号表**：提供型号数据库、ICAO/应答机编码、IFF 编码映射及其它识别库（或明确使用 `config/target_database.m`）。
+- **可视化与报告需求**：期望的可视化类型（静态图/回放/交互式）、报告模板与导出格式（PDF/CSV/JSON）。
+- **时间线与里程碑**：关键交付节点、演示/评审时间与最终验收时间表。
+- **合规与授权**：是否存在合规/出口管制/国防安全或特定保密等级要求影响交付方式。
+- **联络人与审批流程**：指定项目技术联系人、数据提供联系人与决策/审批流程（谁批准验收）。
+- **许可与第三方依赖**：是否允许使用特定第三方库或有需避免的许可证限制。
+- **验收标准与流程**：最终验收判定方式、需要的证明材料与验收文档格式。
+- **样例数据提交指引**：请甲方提供1–3个样例数据集（含时间戳/坐标/字段说明），并说明文件命名与传输方式。
+
+请甲方按优先级确认上述条目并尽量提供样例/文档；我方将在收到确认后据此完善 `preprocessing/` 与 `fusion/` 层实现、定义验收测试并更新开发计划。

@@ -53,6 +53,21 @@ function draw_anim_frame(anim_data, frame_idx)
             'YData', enu(2, frame_idx));
     end
 
+    % ===== 更新协作平台 =====
+    if isfield(anim_data, 'n_oplt') && anim_data.n_oplt > 0
+        for opi = 1:anim_data.n_oplt
+            enu = anim_data.oplt_enu{opi};
+            set(anim_data.h_oplt_line3d{opi}, ...
+                'XData', enu(1, idx), 'YData', enu(2, idx), 'ZData', enu(3, idx));
+            set(anim_data.h_oplt_head3d{opi}, ...
+                'XData', enu(1, frame_idx), 'YData', enu(2, frame_idx), 'ZData', enu(3, frame_idx));
+            set(anim_data.h_oplt_line2d{opi}, ...
+                'XData', enu(1, idx), 'YData', enu(2, idx));
+            set(anim_data.h_oplt_head2d{opi}, ...
+                'XData', enu(1, frame_idx), 'YData', enu(2, frame_idx));
+        end
+    end
+
     % ===== 更新时间显示 =====
     time_str = sprintf('t = %.1fs / %.1fs  [帧 %d/%d]', ...
         t_now, anim_data.t_total, frame_idx, anim_data.n_steps);

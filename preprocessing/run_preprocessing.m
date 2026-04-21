@@ -99,4 +99,30 @@ function preprocessed = run_preprocessing(all_sensor_meas, ownship_state, sim_co
         preprocessed.ground_truth_ref = sim_config.ground_truth_ref;
     end
 
+    % --- 按传感器来源分离量测 ---
+    % .onboard_meas      — 机载传感器: radar/eoir/esm/iff/adsb/tcas
+    % .ground_radar_meas — 地面固定雷达站: ground_radar
+    onboard_list      = {};
+    ground_radar_list = {};
+    if ~isempty(all_sensor_meas)
+        for mi = 1:length(all_sensor_meas)
+            if strcmpi(all_sensor_meas(mi).sensor_type, 'ground_radar')
+                ground_radar_list{end+1} = all_sensor_meas(mi); %#ok<AGROW>
+            else
+                onboard_list{end+1} = all_sensor_meas(mi); %#ok<AGROW>
+            end
+        end
+    end
+    % 转换为数组 (空时为 [])
+    if isempty(onboard_list)
+        preprocessed.onboard_meas = [];
+    else
+        preprocessed.onboard_meas = [onboard_list{:}];
+    end
+    if isempty(ground_radar_list)
+        preprocessed.ground_radar_meas = [];
+    else
+        preprocessed.ground_radar_meas = [ground_radar_list{:}];
+    end
+
 end

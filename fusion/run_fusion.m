@@ -21,7 +21,7 @@ function [tracks, identity, threat] = run_fusion(preprocessed, sim_config)
 %                          .sensor_type   - 字符串, 传感器类型
 %                                           ('radar','eoir','esm','iff',
 %                                            'adsb','tcas','ground_radar')
-%                          .time          - 量测时刻 (s)    
+%                          .time          - 量测时刻 (s)
 %                          .n_detections  - 检测目标数
 %                          .detections    - struct数组, 每个检测:
 %                            .meas_type      - 量测类型字符串:
@@ -120,24 +120,70 @@ function [tracks, identity, threat] = run_fusion(preprocessed, sim_config)
     end
 
     % =====================================================================
-    % TODO: 在此处替换为真实融合算法
-    %
-    %   step1 = track_initiation(preprocessed.meas, sim_config);
-    %   step2 = data_association(step1, existing_tracks, sim_config);
-    %   step3 = state_estimation(step2, sim_config);
-    %   step4 = track_management(step3, sim_config);
-    %   [tracks, identity, threat] = identity_and_threat(step4, sim_config);
+    % 四模块融合流水线
     % =====================================================================
+    % 提取分类量测和本机状态
+    onboard_meas      = [];
+    ground_radar_meas = [];
+    ownship_state     = struct('pos_ecef',zeros(1,3),'vel_ecef',zeros(1,3), ...
+                               'attitude',zeros(1,3),'time',0,'step',1);
 
-    % --- 占位实现: 从真相加噪输出 ---
-    if isstruct(preprocessed) && isfield(preprocessed, 'ground_truth_ref') && isfield(preprocessed, 'step')
+    if isfield(preprocessed, 'onboard_meas')
+        onboard_meas = preprocessed.onboard_meas;
+    end
+    if isfield(preprocessed, 'ground_radar_meas')
+        ground_radar_meas = preprocessed.ground_radar_meas;
+    end
+    if isfield(preprocessed, 'ownship_state')
+        ownship_state = preprocessed.ownship_state;
+    end
+
+    % --- 模块1: 平台内融合 ---
+    % 将本机6种传感器量测融合为平台级航迹
+    platform_tracks = run_platform_fusion(onboard_meas, ownship_state, sim_config);
+
+    % --- 协作平台融合 ---
+    % 对每个协作机载平台独立执行平台内融合, 汇总其航迹供体系级融合使用
+    other_plt_tracks = [];
+    if isfield(preprocessed, 'other_platform_meas') && ...
+            ~isempty(preprocessed.other_platform_meas)
+        for opi = 1:length(preprocessed.other_platform_meas)
+            op_meas   = preprocessed.other_platform_meas{opi};
+            op_state  = preprocessed.other_platform_states{opi};
+            op_tracks = run_platform_fusion(op_meas, op_state, sim_config);
+            for ti = 1:length(op_tracks)
+                op_tracks(ti).platform_id = opi;
+            end
+            other_plt_tracks = [other_plt_tracks, op_tracks]; %#ok<AGROW>
+        end
+    end
+
+    % --- 模块2: 体系级融合 ---
+    % 将平台航迹与地面雷达量测、协作平台航迹融合为系统级航迹
+    system_tracks = run_system_fusion(platform_tracks, ground_radar_meas, sim_config, other_plt_tracks);
+
+    % --- 模块3: 综合识别 ---
+    % 利用全传感器属性对系统级航迹进行多层级目标识别
+    identity = run_identification(system_tracks, preprocessed, sim_config);
+
+    % --- 模块4: 威胁评估 ---
+    % 基于系统级航迹和识别结果计算各目标威胁等级
+    threat = run_threat_assessment(system_tracks, identity, ownship_state, sim_config);
+
+    % --- 输出兼容: 将体系级航迹作为 tracks 输出 ---
+    % tracks 字段向下兼容旧调用方 (GUI, evaluate 等)
+    tracks = system_tracks;
+
+    % 若子模块均返回空 (真相数据不可用时的后备), 用之前的占位逻辑
+    if isempty(tracks) && isfield(preprocessed, 'ground_truth_ref') && ...
+            isfield(preprocessed, 'step')
         gt   = preprocessed.ground_truth_ref;
         step = preprocessed.step;
         n    = gt.n_targets;
 
         tracks   = repmat(struct('id', 0, 'time', 0, 'pos_ecef', [], ...
                                  'vel_ecef', [], 'cov', [], ...
-                                 'status', 'confirmed', 'source', 'placeholder'), 1, n);
+                                 'status', 'confirmed', 'source', 'fallback'), 1, n);
         identity = repmat(struct('id', 0, 'affil', 0, 'label', '待识别', ...
                                  'conf', 0, 'iff_code', -1), 1, n);
         threat   = repmat(struct('id', 0, 'level', 0, 'tau_s', NaN, ...
@@ -146,15 +192,13 @@ function [tracks, identity, threat] = run_fusion(preprocessed, sim_config)
         for i = 1:n
             pos_true = gt.target_traj(i).pos_ecef(:, step)';
             vel_true = gt.target_traj(i).vel_ecef(:, step)';
-
             tracks(i).id       = gt.target_info(i).id;
             tracks(i).time     = preprocessed.time;
-            tracks(i).pos_ecef = pos_true + randn(1, 3) * 80; % 占位噪声 80m
+            tracks(i).pos_ecef = pos_true + randn(1, 3) * 80;
             tracks(i).vel_ecef = vel_true;
-            tracks(i).cov      = eye(6) * 80^2;               % 占位协方差
-
-            identity(i).id = tracks(i).id;
-            threat(i).id   = tracks(i).id;
+            tracks(i).cov      = eye(6) * 80^2;
+            identity(i).id     = tracks(i).id;
+            threat(i).id       = tracks(i).id;
         end
     end
 
