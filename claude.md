@@ -1,6 +1,6 @@
-# claude.md — 空域仿真与多传感器融合追踪 (AI Agent 参考文档)
+# claude.md — 空域仿真与多传感器融合追踪 (项目参考文档)
 
-> **本文档供 AI Agent (Claude) 使用，包含项目的完整架构、编码规范、接口定义与开发进度。**
+> **本文档包含项目的完整架构、编码规范、接口定义与开发进度。**
 > **每次代码修改后必须同步更新本文档。**
 
 ---
@@ -23,7 +23,7 @@
 ```
 Trajectories/
 │
-├── claude.md                        # 本文档 (AI Agent 参考)
+├── claude.md                        # 本文档 (项目参考)
 ├── CODE.MD                          # 旧版文档 (已迁移至claude.md)
 ├── README.MD                        # 开发人员文档
 ├── main_simulation.m                # 仿真主入口 (命令行版)
