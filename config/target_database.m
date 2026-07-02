@@ -6,7 +6,7 @@ function db = target_database()
 %
 % 字段说明:
 %   .name           - 型号名称
-%   .type_code      - 类型编码 (1=战斗机,2=螺旋桨,3=直升机,4=导弹,5=无人机,6=民航) 暂定
+%   .type_code      - 类型编码 (1=战斗机,2=螺旋桨,3=直升机,4=导弹,5=无人机,6=民航,7=运输机,8=预警机) 暂定
 %   .type_name      - 类型名称
 %   .length         - 机身长度 (m)
 %   .wingspan       - 翼展 (m)
@@ -108,6 +108,36 @@ function db = target_database()
     db(idx).max_speed     = 482;
     db(idx).max_range_km  = 1850;
     db(idx).rcs_typical   = 1;
+    db(idx).is_military   = true;
+
+    % Y-20 运输机 (大型军用运输机)
+    idx = idx + 1;
+    db(idx).name          = 'Y-20';
+    db(idx).type_code     = 7;           % 运输机
+    db(idx).type_name     = 'transport_aircraft';
+    db(idx).length        = 47.0;
+    db(idx).wingspan      = 50.0;
+    db(idx).height        = 15.0;
+    db(idx).ceiling       = 13000;
+    db(idx).cruise_speed  = 700;
+    db(idx).max_speed     = 830;
+    db(idx).max_range_km  = 7800;
+    db(idx).rcs_typical   = 80;
+    db(idx).is_military   = true;
+
+    % KJ-2000 预警机 (大型空中预警指挥机, 基于IL-76平台)
+    idx = idx + 1;
+    db(idx).name          = 'KJ-2000';
+    db(idx).type_code     = 8;           % 预警机
+    db(idx).type_name     = 'awacs';
+    db(idx).length        = 46.6;
+    db(idx).wingspan      = 50.5;
+    db(idx).height        = 14.8;
+    db(idx).ceiling       = 10000;
+    db(idx).cruise_speed  = 700;
+    db(idx).max_speed     = 850;
+    db(idx).max_range_km  = 5000;
+    db(idx).rcs_typical   = 100;
     db(idx).is_military   = true;
 
 end

@@ -1,16 +1,15 @@
-function system_tracks = run_system_fusion(platform_tracks, ground_radar_meas, sim_config, other_platform_tracks)
-% RUN_SYSTEM_FUSION 体系级融合: 融合平台级航迹 + 地面雷达量测 + 协作平台航迹
+function system_tracks = run_system_fusion(platform_tracks, ground_radar_meas, sim_config)
+% RUN_SYSTEM_FUSION 体系级融合: 融合平台级航迹 + 地面雷达量测
 %
 % =========================================================================
 % 功能说明
 % =========================================================================
-% 在平台内融合的基础上，将本机平台航迹与地面固定雷达站量测以及其他协同
-% 平台的航迹数据融合，产生体系级统一目标航迹（第二级融合）。
+% 在平台内融合的基础上，将本机平台航迹与地面固定雷达站量测融合，
+% 产生体系级统一目标航迹（第二级融合）。
 %
 % 融合层级:
 %   本机平台航迹 (platform_tracks)
 %       + 地面雷达量测 (ground_radar_meas, 可多站)
-%       + 协作平台航迹 (other_platform_tracks, 可多平台)
 %   ────────────────────────────────────────────────
 %        ↓
 %   体系级系统航迹 (system_tracks)
@@ -44,11 +43,6 @@ function system_tracks = run_system_fusion(platform_tracks, ground_radar_meas, s
 %   sim_config             - struct, 仿真配置
 %                              .dt, .ref_lla, .ground_radars (站点位置/参数)
 %                              .ground_truth_ref (仿真真相, 仅调试用)
-%
-%   other_platform_tracks  - struct数组, 协作机载平台的融合航迹
-%                            (通过数据链/Link-16传入, 每元素含 .platform_id)
-%                            为空时 ([]) 忽略
-%                       字段同 platform_tracks, 额外增加 .platform_id
 %
 % =========================================================================
 % 输出
@@ -96,11 +90,6 @@ function system_tracks = run_system_fusion(platform_tracks, ground_radar_meas, s
 % 当前: 直接透传 platform_tracks, 标注贡献来源
 % =========================================================================
 
-    % 解析第4参数: 协作平台航迹
-    if nargin < 4 || isempty(other_platform_tracks)
-        other_platform_tracks = [];
-    end
-
     system_tracks = [];
 
     % 若无平台航迹输入则直接返回空
@@ -129,17 +118,8 @@ function system_tracks = run_system_fusion(platform_tracks, ground_radar_meas, s
         end
     end
 
-    % 统计其他平台
-    other_ids = {};
-    if ~isempty(other_platform_tracks)
-        uids = unique([other_platform_tracks.platform_id]);
-        for u = 1:length(uids)
-            other_ids{end+1} = sprintf('PLT%d', uids(u)); %#ok<AGROW>
-        end
-    end
-
     % 构建贡献来源列表
-    all_sources = [{'onboard'}, gr_ids, other_ids];
+    all_sources = [{'onboard'}, gr_ids];
 
     for i = 1:n
         system_tracks(i).contributing_sources = all_sources;

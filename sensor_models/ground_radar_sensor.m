@@ -18,7 +18,8 @@ function sensor_meas = ground_radar_sensor(ground_truth, radar_site, t, k)
     sensor_meas.n_detections = 0;
     sensor_meas.detections   = [];
 
-    if mod(t, 1/radar_params.data_rate) > ground_truth.sim_config.dt/2
+    sensor_meas.updated = sensor_update_due(k, ground_truth.sim_config.dt, radar_params.data_rate);
+    if ~sensor_meas.updated
         return;
     end
 

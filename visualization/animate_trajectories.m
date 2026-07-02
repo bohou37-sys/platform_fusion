@@ -106,28 +106,6 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
         end
     end
 
-    % ===== 预计算协作平台 ENU =====
-    oplt_enu    = {};  % {n_oplt x 1} cell, 每项 [3 x n_steps]
-    oplt_colors = {};  % {n_oplt x 1} cell, RGB颜色
-    oplt_names  = {};  % {n_oplt x 1} cell, 图例名
-    n_oplt = 0;
-    if isfield(sim_config, 'other_platform_gt') && ~isempty(sim_config.other_platform_gt)
-        n_oplt = length(sim_config.other_platform_gt);
-        % 协作平台颜色序列 (紫/青/橄榄/棕)
-        oplt_color_pool = {[0.6,0.0,0.8],[0.0,0.6,0.6],[0.7,0.7,0.0],[0.5,0.3,0.0]};
-        for opi = 1:n_oplt
-            og = sim_config.other_platform_gt(opi);
-            o_ned = zeros(3, n_steps);
-            for k = 1:n_steps
-                o_ned(:, k) = ecef_to_ned(og.traj.pos_ecef(:, k)', ref_ecef, ref_lla);
-            end
-            oplt_enu{opi}    = [o_ned(2, :); o_ned(1, :); -o_ned(3, :)];
-            cidx = mod(opi-1, length(oplt_color_pool)) + 1;
-            oplt_colors{opi} = oplt_color_pool{cidx};
-            oplt_names{opi}  = sprintf('PLT%d %s (协作)', og.id, og.name);
-        end
-    end
-
     % ===== 计算全局坐标范围 (用于设定坐标轴) =====
     all_e = own_enu(1, :);
     all_n = own_enu(2, :);
@@ -136,12 +114,6 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
         all_e = [all_e, tgt_enu{ti}(1, :)]; %#ok<AGROW>
         all_n = [all_n, tgt_enu{ti}(2, :)]; %#ok<AGROW>
         all_u = [all_u, tgt_enu{ti}(3, :)]; %#ok<AGROW>
-    end
-    % 协作平台 ENU 纳入坐标范围
-    for opi = 1:n_oplt
-        all_e = [all_e, oplt_enu{opi}(1, :)]; %#ok<AGROW>
-        all_n = [all_n, oplt_enu{opi}(2, :)]; %#ok<AGROW>
-        all_u = [all_u, oplt_enu{opi}(3, :)]; %#ok<AGROW>
     end
     % 地面站水平位置纳入坐标范围 (只取水平分量)
     if ~isempty(gr_enu)
@@ -223,18 +195,6 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
         end
     end
 
-    % 协作平台起点标记 (3D, 静态)
-    for opi = 1:n_oplt
-        og = sim_config.other_platform_gt(opi);
-        plot3(ax3d, oplt_enu{opi}(1,1), oplt_enu{opi}(2,1), oplt_enu{opi}(3,1), ...
-            'h', 'MarkerSize', 12, 'MarkerFaceColor', oplt_colors{opi}, ...
-            'MarkerEdgeColor', 'k');
-        text(ax3d, oplt_enu{opi}(1,1), oplt_enu{opi}(2,1), oplt_enu{opi}(3,1)+200, ...
-            sprintf('PLT%d %s', og.id, og.name), ...
-            'FontSize', 7, 'Color', oplt_colors{opi}, 'FontWeight', 'bold', ...
-            'HorizontalAlignment', 'center');
-    end
-
     % 动态线条和当前位置marker (初始为空)
     h_own_line3d = plot3(ax3d, NaN, NaN, NaN, '-', ...
         'Color', [0,0.3,0.9], 'LineWidth', 2.5, 'DisplayName', '本机');
@@ -254,18 +214,6 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
             'MarkerEdgeColor', 'w', 'LineWidth', 1.5, 'HandleVisibility', 'off');
         legend_h(end+1) = h_tgt_line3d{ti}; %#ok<AGROW>
         legend_n{end+1}  = tgt_names{ti}; %#ok<AGROW>
-    end
-    % 协作平台动态线条和marker
-    h_oplt_line3d = cell(n_oplt, 1);
-    h_oplt_head3d = cell(n_oplt, 1);
-    for opi = 1:n_oplt
-        h_oplt_line3d{opi} = plot3(ax3d, NaN, NaN, NaN, '--', ...
-            'Color', oplt_colors{opi}, 'LineWidth', 2, 'DisplayName', oplt_names{opi});
-        h_oplt_head3d{opi} = plot3(ax3d, NaN, NaN, NaN, 'h', ...
-            'MarkerSize', 10, 'MarkerFaceColor', oplt_colors{opi}, ...
-            'MarkerEdgeColor', 'w', 'LineWidth', 1.5, 'HandleVisibility', 'off');
-        legend_h(end+1) = h_oplt_line3d{opi}; %#ok<AGROW>
-        legend_n{end+1}  = oplt_names{opi}; %#ok<AGROW>
     end
     lg3d = legend(ax3d, legend_h, legend_n, 'Location', 'northeast', 'FontSize', 7);
     lg3d.ItemHitFcn = @cb_legend_click;
@@ -331,17 +279,6 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
             'HorizontalAlignment', 'center');
     end
 
-    % 协作平台起点标记 (2D, 静态)
-    for opi = 1:n_oplt
-        og = sim_config.other_platform_gt(opi);
-        plot(ax2d, oplt_enu{opi}(1,1), oplt_enu{opi}(2,1), 'h', ...
-            'MarkerSize', 10, 'MarkerFaceColor', oplt_colors{opi}, 'MarkerEdgeColor', 'k');
-        text(ax2d, oplt_enu{opi}(1,1), oplt_enu{opi}(2,1)+500, ...
-            sprintf('PLT%d %s\nH=%.0fm', og.id, og.name, oplt_enu{opi}(3,1)), ...
-            'FontSize', 6, 'Color', oplt_colors{opi}, 'FontWeight', 'bold', ...
-            'HorizontalAlignment', 'center');
-    end
-
     % 地面雷达站标记 (2D, 静态)
     h_gr_first = [];  % 初始为空, 确保 &&/ishandle 不会收到 gobjects(0)
     if ~isempty(gr_enu)
@@ -393,18 +330,6 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
         legend_h2(end+1) = h_tgt_line2d{ti}; %#ok<AGROW>
         legend_n2{end+1}  = tgt_names{ti}; %#ok<AGROW>
     end
-    % 协作平台动态线条和marker (2D)
-    h_oplt_line2d = cell(n_oplt, 1);
-    h_oplt_head2d = cell(n_oplt, 1);
-    for opi = 1:n_oplt
-        h_oplt_line2d{opi} = plot(ax2d, NaN, NaN, '--', ...
-            'Color', oplt_colors{opi}, 'LineWidth', 2, 'DisplayName', oplt_names{opi});
-        h_oplt_head2d{opi} = plot(ax2d, NaN, NaN, 'h', 'MarkerSize', 9, ...
-            'MarkerFaceColor', oplt_colors{opi}, 'MarkerEdgeColor', 'w', 'LineWidth', 1.5, ...
-            'HandleVisibility', 'off');
-        legend_h2(end+1) = h_oplt_line2d{opi}; %#ok<AGROW>
-        legend_n2{end+1}  = oplt_names{opi}; %#ok<AGROW>
-    end
     % 将地面雷达站加入2D图例
     if ~isempty(gr_enu) && ~isempty(h_gr_first) && ishandle(h_gr_first)
         legend_h2(end+1) = h_gr_first;  %#ok<AGROW>
@@ -439,15 +364,6 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
     anim_data.h_time_txt2d = h_time_txt2d;
     anim_data.ax3d = ax3d;
     anim_data.ax2d = ax2d;
-    % 协作平台动画数据
-    anim_data.n_oplt        = n_oplt;
-    anim_data.oplt_enu      = oplt_enu;
-    anim_data.oplt_colors   = oplt_colors;
-    anim_data.oplt_names    = oplt_names;
-    anim_data.h_oplt_line3d = h_oplt_line3d;
-    anim_data.h_oplt_line2d = h_oplt_line2d;
-    anim_data.h_oplt_head3d = h_oplt_head3d;
-    anim_data.h_oplt_head2d = h_oplt_head2d;
 
 end
 

@@ -3,7 +3,7 @@ function target = create_target(id, type_code, affiliation, pos_lla, vel_ned, rc
 %
 % 输入:
 %   id           - 整数, 目标唯一ID (>0)
-%   type_code    - 整数, 目标类型编码 (1=战斗机,2=螺旋桨,3=直升机,4=导弹,5=无人机,6=民航)
+%   type_code    - 整数, 目标类型编码 (1=战斗机,2=螺旋桨,3=直升机,4=导弹,5=无人机,6=民航,7=运输机,8=预警机)
 %   affiliation  - 整数, 敌我属性 (0=未知,1=敌方,2=我方,3=民航)
 %   pos_lla      - [1x3] 初始位置 [lat(deg), lon(deg), alt(m)]
 %   vel_ned      - [1x3] 初始速度 [vn, ve, vd] NED (m/s)
@@ -38,8 +38,9 @@ function target = create_target(id, type_code, affiliation, pos_lla, vel_ned, rc
 
     % 类型名称映射
     type_names = {'fighter_jet', 'propeller_aircraft', 'helicopter', ...
-                  'cruise_missile', 'uav', 'civil_airliner'};
-    if type_code >= 1 && type_code <= 6
+                  'cruise_missile', 'uav', 'civil_airliner', ...
+                  'transport_aircraft', 'awacs'};
+    if type_code >= 1 && type_code <= numel(type_names)
         target.type_name_en = type_names{type_code};
     else
         target.type_name_en = 'unknown';

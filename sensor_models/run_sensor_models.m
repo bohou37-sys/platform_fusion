@@ -18,7 +18,7 @@ function all_sensor_meas = run_sensor_models(ground_truth, ownship_state, sensor
     sensor_list = ownship_state.sensors;
     n_sensors = length(sensor_list);
     all_sensor_meas = struct('sensor_id',{},'sensor_type',{},'time',{},...
-                             'n_detections',{},'detections',{});
+                             'updated',{},'n_detections',{},'detections',{});
     idx = 0;
 
     for j = 1:n_sensors

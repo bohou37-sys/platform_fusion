@@ -20,6 +20,8 @@ function sensor_meas = radar_sensor(ground_truth, ownship_state, radar_params, t
 %     .sensor_id    - 传感器编号
 %     .sensor_type  - 'radar'
 %     .time         - 量测时间
+%     .updated      - 逻辑值, 本步是否到达该传感器采样时刻 (见 sensor_update_due.m);
+%                     false 时 n_detections 恒为0, 表示"未采样"而非"采样到0个目标"
 %     .n_detections - 检测到的目标数
 %     .detections   - struct数组, 每个检测到的目标:
 %       .target_id_true - 真实目标ID (仿真评估用)
@@ -35,8 +37,9 @@ function sensor_meas = radar_sensor(ground_truth, ownship_state, radar_params, t
     sensor_meas.n_detections = 0;
     sensor_meas.detections   = [];
 
-    % 检查数据率 (是否在当前时间步更新)
-    if mod(t, 1/radar_params.data_rate) > ground_truth.sim_config.dt/2
+    % 检查数据率 (本步是否到达该传感器采样时刻; 按步数分频, 与dt取值无关)
+    sensor_meas.updated = sensor_update_due(k, ground_truth.sim_config.dt, radar_params.data_rate);
+    if ~sensor_meas.updated
         return;
     end
 
@@ -56,18 +59,24 @@ function sensor_meas = radar_sensor(ground_truth, ownship_state, radar_params, t
         [range_true, az_true, el_true] = cartesian_to_spherical(pos_ned(1), pos_ned(2), pos_ned(3));
 
         % ===== 可见性判断 =====
-        % 距离判断
-        if range_true > radar_params.max_range || range_true < 1
+        % RCS 自适应探测距离 (雷达方程: R ∝ RCS^0.25), 不超过 max_range 上限
+        eff_range = radar_params.max_range;
+        if isfield(radar_params, 'ref_range')
+            ref_rcs = 5;
+            if isfield(radar_params, 'ref_rcs'); ref_rcs = radar_params.ref_rcs; end
+            exp_r = 0.25;
+            if isfield(radar_params, 'range_rcs_exp'); exp_r = radar_params.range_rcs_exp; end
+            eff_range = min(radar_params.max_range, ...
+                radar_params.ref_range * (max(target_rcs, 1e-3) / ref_rcs) ^ exp_r);
+        end
+        if range_true > eff_range || range_true < 1
             continue;
         end
 
-        % 视场角判断 (方位)
+        % 角度覆盖判断 (前方扇区 ±90° / 俯仰 ±30°, 以本机航向为中心)
         az_deg = az_true * 180 / pi;
         el_deg = el_true * 180 / pi;
-        if az_deg < radar_params.scan_az_range(1) || az_deg > radar_params.scan_az_range(2)
-            continue;
-        end
-        if el_deg < radar_params.scan_el_range(1) || el_deg > radar_params.scan_el_range(2)
+        if ~in_sensor_coverage(az_deg, el_deg, radar_params, ownship_state)
             continue;
         end
 
@@ -108,9 +117,30 @@ function sensor_meas = radar_sensor(ground_truth, ownship_state, radar_params, t
         sensor_meas.detections(det_count).meas_value     = [range_meas, az_meas, el_meas, rdot_meas];
         sensor_meas.detections(det_count).meas_cov       = meas_cov;
         sensor_meas.detections(det_count).meas_type      = 'range_az_el_rdot';
-        sensor_meas.detections(det_count).attributes.rcs_meas = target_rcs * (0.8 + 0.4*rand()); % RCS起伏
+        attrs = struct();
+        attrs.rcs_meas = target_rcs * (0.8 + 0.4*rand()); % RCS起伏
+        % 目标类型分组上报 (规范: 1=运输/民机/预警, 2=战斗机, 3=导弹, 4=其他)
+        if ~isfield(radar_params, 'report_type_code') || radar_params.report_type_code
+            attrs.target_type_code = radar_type_group(ground_truth.target_info(i).type_code);
+        end
+        sensor_meas.detections(det_count).attributes = attrs;
     end
 
     sensor_meas.n_detections = det_count;
 
+end
+
+function g = radar_type_group(type_code)
+% 将内部类型编码映射为雷达上报的目标类型分组
+%   1 = 运输机/民航机/预警机, 2 = 战斗机, 3 = 导弹, 4 = 其他
+    switch type_code
+        case {6, 7, 8}      % 民航 / 运输机 / 预警机
+            g = 1;
+        case 1              % 战斗机
+            g = 2;
+        case 4              % 导弹
+            g = 3;
+        otherwise           % 螺旋桨/直升机/无人机等
+            g = 4;
+    end
 end

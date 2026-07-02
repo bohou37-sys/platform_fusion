@@ -11,7 +11,7 @@ function ground_meas = run_ground_radar_models(ground_truth, sim_config, t, k)
 %   ground_meas  - struct数组, 地面雷达量测结果
 
     ground_meas = struct('sensor_id',{},'sensor_type',{},'time',{},...
-                         'n_detections',{},'detections',{});
+                         'updated',{},'n_detections',{},'detections',{});
 
     if ~isfield(sim_config, 'ground_radars') || isempty(sim_config.ground_radars)
         return;

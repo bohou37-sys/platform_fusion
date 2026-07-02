@@ -21,21 +21,22 @@
 ## 2. 目录结构
 
 ```
-Trajectories/
+track/
 │
 ├── claude.md                        # 本文档 (项目参考)
-├── CODE.MD                          # 旧版文档 (已迁移至claude.md)
+├── PROJECT_WORD_PLAN.md              # 面向其他模块开发者的数据流/接口文档
 ├── README.MD                        # 开发人员文档
-├── main_simulation.m                # 仿真主入口 (命令行版)
-├── simulation_gui.m                 # 仿真主控GUI (图形界面版)
+├── simulation_gui.m                 # 仿真主控GUI入口
 │
 ├── config/                          # 配置文件目录
-│   ├── default_sim_config.m         # 默认仿真参数配置
-│   ├── sensor_params.m              # 传感器参数集中配置
+│   ├── default_sim_config.m         # 默认仿真参数配置 (含随机场景默认值)
+│   ├── sensor_params.m              # 传感器参数集中配置 (按信源性能参数0611对齐)
+│   ├── scenario_target_profiles.m   # 随机场景各类型高度/速度/RCS档案 (GUI可配) ✅
 │   └── target_database.m            # 目标型号数据库 (物理参数/RCS/极限飞行信息)
 │
 ├── scenarios/                       # 预定义仿真场景
-│   └── scenario_dense_airspace.m    # 多目标密集空域场景 ✅
+│   ├── scenario_random_airspace.m   # 随机密集空域场景 (默认, 50~100批+交叉/平行航迹) ✅
+│   └── scenario_crossing_groups20.m # 20目标双组垂直交叉调试场景 ✅
 │
 ├── ground_truth/                    # 第1层：地理与态势真相层
 │   ├── entity_models/               # 实体定义与建模
@@ -70,6 +71,7 @@ Trajectories/
 │   ├── adsb_sensor.m                # ADS-B传感器模型 ✅
 │   ├── tcas_sensor.m                # TCAS防撞系统传感器模型 ✅
 │   ├── check_visibility.m           # 可见性判断 (距离/视场角/遮挡) ✅
+│   ├── in_sensor_coverage.m         # 角度覆盖判断 (前方扇区/全向 + 俯仰门限) ✅
 │   └── run_sensor_models.m          # 传感器层主调用函数 ✅
 │
 ├── preprocessing/                   # 第3层：数据处理与对齐层
@@ -114,7 +116,7 @@ Trajectories/
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                   main_simulation.m (仿真主控)                    │
+│                   simulation_gui.m (仿真主控GUI)                   │
 ├─────────────────────────────────────────────────────────────────┤
 │  第1层: 地理与态势真相层 (ground_truth/)                          │
 │  ├─ 实体建模 (本机/目标/环境)                                     │
@@ -181,6 +183,11 @@ Trajectories/
 | 4 | 巡航导弹 | cruise_missile |
 | 5 | 无人机 | uav |
 | 6 | 民航客机 | civil_airliner |
+| 7 | 运输机 | transport_aircraft |
+| 8 | 预警机 | awacs |
+
+> 随机场景(`scenario_random_airspace`)使用其中 6 类: 民航(6)/战斗机(1)/直升机(3)/导弹(4)/运输机(7)/预警机(8)，
+> 比例 6:1:1:1:0.5:0.5; 螺旋桨(2)/无人机(5)保留供手动配置。
 
 ### 4.4 目标属性定义
 | 属性编码 | 属性 | 英文名 |
@@ -204,7 +211,7 @@ Trajectories/
 
 ### 5.1 仿真配置 `sim_config`
 ```matlab
-sim_config.dt          = 0.1;        % 仿真步长 (秒)
+sim_config.dt          = 0.02;       % 仿真步长 (秒), 默认50Hz以表达48Hz光电告警节奏
 sim_config.t_total     = 300;        % 总仿真时间 (秒)
 sim_config.n_steps     = t_total/dt; % 总步数
 sim_config.coord_sys   = 'ECEF';     % 基准坐标系
@@ -250,7 +257,9 @@ target(i).physical     = struct('length', 15.09, 'wingspan', 9.45, ...
 sensor_meas.sensor_id      = 1;              % 传感器编号
 sensor_meas.sensor_type    = 'radar';         % 传感器类型
 sensor_meas.time           = t;               % 量测时间 (秒)
-sensor_meas.n_detections   = N;               % 检测到的目标数
+sensor_meas.updated        = true;            % 本步是否到达该传感器采样时刻 (见 sensor_update_due.m)
+                                               % false时n_detections恒为0, 表示"未采样"而非"采样到0个目标"
+sensor_meas.n_detections   = N;               % 检测到的目标数 (仅updated=true时有意义)
 sensor_meas.detections(d).target_id_true = id; % 真实目标ID (仿真用)
 sensor_meas.detections(d).meas_value = [...];  % 量测值
 sensor_meas.detections(d).meas_cov   = [...];  % 量测协方差
@@ -261,96 +270,46 @@ sensor_meas.detections(d).attributes = struct(); % 附加属性信息
 ### 5.5 传感器量测类型说明
 | 传感器 | `meas_type` | `meas_value` 格式 | 附加属性 |
 |---|---|---|---|
-| 雷达 | `range_az_el_rdot` | `[range, az, el, range_rate]` | RCS值 |
-| 光电/红外 | `az_el` | `[az, el]` | 目标图像特征 |
-| ESM | `az_el_emitter` | `[az, el]` | 频率/PRI/PW/辐射源类型 |
-| IFF | `range_az_identity` | `[range, az]` | 敌我编码/高度 |
-| ADS-B | `pos_vel_alt` | `[lat, lon, alt, vx, vy, vz]` | ICAO地址/航班号/类型码 |
-| TCAS | `range_alt_bearing` | `[rel_range, rel_alt, bearing]` | TA/RA告警级别 |
+| 雷达 | `range_az_el_rdot` | `[range, az, el, range_rate]` | RCS值 + 目标类型分组 |
+| 光电告警 | `az_el` | `[az, el]` | 目标类型(0不明/1导弹/2飞机) |
+| 雷达告警(ESM) | `az_emitter` | `az` (标量, **仅方位**) | 频率/PRI/PW + 敌我码/类型码/型号/先验可信度 |
+| ADI(IFF) | `adi_pos` | `[lat, lon, alt]` (**仅位置**) | 目标状态/上报高度 (无敌我/类型/型号) |
+| ADS-B | `pos_vel_alt` | `[lat, lon, alt, vn, ve, vd]` | ICAO地址/航班号/类型码 + NIC/NACv |
+| TCAS | `range_alt_bearing` | `[rel_range, rel_alt, bearing]` | TA/RA告警 + 告警类型码/SL等级 |
 
 ---
 
 ## 6. 传感器参数规格
 
-### 6.1 雷达参数
-```matlab
-radar_params.beam_width_az   = 3.0;    % 方位波束宽度 (deg)
-radar_params.beam_width_el   = 5.0;    % 俯仰波束宽度 (deg)
-radar_params.antenna_gain    = 35;     % 天线增益 (dB)
-radar_params.freq            = 9.5e9;  % 载波频率 (Hz), X波段
-radar_params.peak_power      = 10e3;   % 峰值功率 (W)
-radar_params.pulse_width     = 1e-6;   % 脉冲宽度 (s)
-radar_params.prf             = 2000;   % 脉冲重复频率 (Hz)
-radar_params.noise_figure    = 4;      % 接收机噪声系数 (dB)
-radar_params.max_range       = 200e3;  % 最大探测距离 (m)
-radar_params.scan_rate       = 6;      % 扫描速率 (rpm)
-radar_params.scan_mode       = 'circular'; % 扫描模式
-radar_params.pd              = 0.9;    % 检测概率
-radar_params.pfa             = 1e-6;   % 虚警概率
-radar_params.sigma_range     = 50;     % 距离测量标准差 (m)
-radar_params.sigma_az        = 0.5;    % 方位角测量标准差 (deg)
-radar_params.sigma_el        = 0.8;    % 俯仰角测量标准差 (deg)
-radar_params.sigma_rdot      = 2.0;    % 径向速度测量标准差 (m/s)
-radar_params.data_rate       = 1;      % 数据更新率 (Hz)
-```
+> **参数依据《信源性能参数0611(外发版)》对齐**。下列为 `config/sensor_params.m`
+> 中的"可配置默认值"(取值与规范表接近但不完全相同, 便于区分; 均可在 GUI 中修改)。
+> 信源→传感器映射: 多功能雷达→radar, 光电告警→eoir, 雷达告警→esm, ADI→iff,
+> ADS-B(in)→adsb, TCAS→tcas, 地面雷达/数据链(JIDS/HF/VU/卫通)→ground_radar。
 
-### 6.2 光电/红外参数
-```matlab
-eoir_params.fov_wide         = 30;     % 广角视场角 (deg)
-eoir_params.fov_narrow       = 3;      % 窄角视场角 (deg)
-eoir_params.ifov             = 0.1;    % 瞬时视场角 (mrad)
-eoir_params.band             = 'MWIR'; % 工作波段
-eoir_params.max_range_clear  = 30e3;   % 晴天最大距离 (m)
-eoir_params.max_range_haze   = 15e3;   % 薄雾最大距离 (m)
-eoir_params.sigma_az         = 0.05;   % 方位角标准差 (deg)
-eoir_params.sigma_el         = 0.05;   % 俯仰角标准差 (deg)
-eoir_params.data_rate        = 10;     % 帧率 (Hz)
-```
+### 6.0 各信源"可测量要素"与覆盖 (规范裁剪后)
+| 传感器(信源) | 可测量要素 | 方位覆盖 | 俯仰覆盖 | 距离/精度 | 更新率 | 类型/敌我上报 |
+|---|---|---|---|---|---|---|
+| radar(多功能雷达) | 距离/方位/俯仰/速度 | 前方±90° | ±30° | ≥20km@5m²(RCS自适应) / 距离<30m,方位4°,速度5m/s | 50/100ms | 类型分组(1运输民预/2战斗/3导弹/4其他) |
+| eoir(光电告警) | **仅方位/俯仰** | 360° | -90~+60° | 无测距 / 角精度>4mrad | 48Hz(规范约50Hz) | 类型(0不明/1导弹/2飞机) |
+| esm(雷达告警) | **仅方位** | 360° | ±30° | 无测距 / 方位12° | 触发式/1s | 敌我(0/1敌/2我/3友/4中立)+类型+型号+先验可信度 |
+| iff(ADI) | **仅位置(经纬高)** | 全向 | — | ≥80km / 惯导精度 | 1s | **无法上报敌我/类型/型号** |
+| adsb(ADS-B in) | 位置/速度/高度/识别号 | 全向 | — | ≥80km / NIC,NACv | 1s | 仅协同(out)目标 |
+| tcas(TCAS) | 距离/相对高度/方位 | 360° | -15~+20° | ≥80km / 距离~76m,方位5° | ~1s | SL等级 + 告警(0/1TA/2RA/3接近) |
+| ground_radar(数据链) | 距离/方位/俯仰/速度→航迹 | 全向 | 0~60° | 600km威力 / 发送时延<10s | 1s | 全要素 |
 
-### 6.3 ESM参数
-```matlab
-esm_params.freq_range        = [2e9, 18e9]; % 频率覆盖 (Hz)
-esm_params.sensitivity       = -60;         % 灵敏度 (dBm)
-esm_params.sigma_az          = 2.0;         % 方位角标准差 (deg)
-esm_params.sigma_el          = 5.0;         % 俯仰角标准差 (deg)
-esm_params.poi               = 0.95;        % 截获概率
-esm_params.max_range         = 300e3;       % 最大截获距离 (m)
-esm_params.data_rate         = 1;           % 数据率 (Hz)
-```
+### 6.1 关键默认值速查 (完整定义见 `config/sensor_params.m`)
+> 下表仅列各传感器最常调的"作用参数"默认值; 字段全集、注释与覆盖角以 `config/sensor_params.m` 为准
+> (该文件为单一可信源, 数值均"接近规范但不完全相同"且 GUI 可配)。
 
-### 6.4 IFF参数
-```matlab
-iff_params.modes             = {'Mode3A', 'ModeC', 'ModeS'}; % 支持模式
-iff_params.max_range         = 200e3;   % 有效距离 (m)
-iff_params.interrogation_rate = 4;      % 询问速率 (Hz)
-iff_params.response_prob     = 0.95;    % 应答概率
-iff_params.error_prob        = 0.01;    % 错误概率
-iff_params.sigma_range       = 100;     % 距离标准差 (m)
-iff_params.sigma_az          = 3.0;     % 方位角标准差 (deg)
-```
-
-### 6.5 ADS-B参数
-```matlab
-adsb_params.max_range        = 370e3;   % 最大接收距离 (m), ~200NM
-adsb_params.data_rate        = 1;       % 更新率 (Hz)
-adsb_params.nac_p            = 8;       % 导航精度类别
-adsb_params.sil              = 3;       % 监视完整性等级
-adsb_params.sigma_pos        = 10;      % 位置标准差 (m)
-adsb_params.sigma_vel        = 1;       % 速度标准差 (m/s)
-adsb_params.sigma_alt        = 15;      % 高度标准差 (m)
-```
-
-### 6.6 TCAS参数
-```matlab
-tcas_params.version          = 'TCAS_II_7.1';
-tcas_params.max_range        = 26e3;    % 最大监视距离 (m), ~14NM
-tcas_params.sigma_range      = 75;      % 距离精度 (m)
-tcas_params.sigma_alt        = 30;      % 高度精度 (m)
-tcas_params.sigma_bearing    = 5;       % 方位精度 (deg)
-tcas_params.ta_threshold     = 35;      % TA门限 (秒) — 碰撞时间
-tcas_params.ra_threshold     = 25;      % RA门限 (秒) — 碰撞时间
-tcas_params.data_rate        = 1;       % 更新率 (Hz)
-```
+| 传感器 | 探测距离 | 角度噪声σ | 其它精度σ | 更新率 | 特有字段 |
+|---|---|---|---|---|---|
+| radar | `ref_range`22e3@5m²(R∝RCS^0.25), `max_range`120e3 | az 4.2°, el 3.0°(v2) | range 28m, rdot 4.8m/s, pd 0.88, `range_resolution`50m(v2) | 12Hz | `az_mode='front'`/`az_halfwidth_deg`92, `report_type_code` |
+| eoir | clear 31e3/haze 18e3/rain 9e3 | az 0.24°, el 0.24° | pd 0.9 | 48Hz | `scan_el_range`[-90,60], `report_type_code` |
+| esm | `max_range`120e3, `range_factor`1.25 | az 11° | poi 0.9 | 1Hz | `report_affiliation`/`report_type_code`, `conf_known`0.95/`conf_unknown`0.70 |
+| iff(ADI) | `max_range`85e3 | — | pos 30m, alt 20m, `response_prob`0.95 | 1Hz | `report_identity=false` (无敌我/类型/型号) |
+| adsb | `max_range`85e3 | — | pos 8m, vel 1.2m/s, alt 18m | 1Hz | `nic`8/`nacv`2 |
+| tcas | `max_range`82e3 | bearing 5.2° | range 72m, alt 28m, TA35s/RA25s | 1Hz | `scan_el_range`[-15,20] |
+| ground_radar | `max_range`600e3 | az 0.6° | range 90m, pd 0.92 | 1Hz | `datalink_latency`8s(<10s), `scan_el_range`[0,60] |
 
 ---
 
@@ -446,11 +405,11 @@ generate_report(rmse_result, assoc_acc, track_metrics, ident_rate)
 ## 8. 仿真主流程
 
 ```matlab
-% main_simulation.m 主流程伪代码
+% simulation_gui.m 主流程伪代码
 
 % 1. 加载配置
 sim_config = default_sim_config();
-[ownship, targets, sensor_config] = scenario_dense_airspace(sim_config);
+[ownship, targets, sensor_config] = scenario_random_airspace(sim_config);
 
 % 2. 生成真相轨迹
 ground_truth = run_ground_truth(ownship, targets, sim_config);
@@ -493,6 +452,8 @@ generate_report(rmse_result);
 | BrahMos | 巡航导弹 | 8.1 | — | 1.6 | 15000 | 3060 | 3670 | 290 | 0.1 |
 | B737 | 民航客机 | 33.6 | 28.9 | 12.5 | 12500 | 828 | 876 | 5648 | 100 |
 | MQ-9 | 无人机 | 11.0 | 20.0 | 3.8 | 15000 | 313 | 482 | 1850 | 1 |
+| Y-20 | 运输机 | 47.0 | 50.0 | 15.0 | 13000 | 700 | 830 | 7800 | 80 |
+| KJ-2000 | 预警机 | 46.6 | 50.5 | 14.8 | 10000 | 700 | 850 | 5000 | 100 |
 
 ---
 
@@ -542,8 +503,10 @@ IFF询问应答:
 | 模块 | 文件 | 状态 | 说明 |
 |---|---|---|---|
 | 仿真配置 | `config/default_sim_config.m` | ✅ 已完成 | 步长/时间/坐标系/地面雷达 |
-| 传感器参数 | `config/sensor_params.m` | ✅ 已完成 | 7种传感器参数 (含地面雷达) |
-| 目标数据库 | `config/target_database.m` | ✅ 已完成 | 6个型号 (AH-64/P-3C/F-16/BrahMos/B737/MQ-9) |
+| 传感器参数 | `config/sensor_params.m` | ✅ 已完成 | **按《信源性能参数0611》对齐**: 探测距离~80km/RCS自适应、精度、覆盖角、可测量要素裁剪, 全部GUI可配 |
+| 场景类型档案 | `config/scenario_target_profiles.m` | ✅ 已完成 | 6类目标高度/速度/RCS范围+比例 (GUI可配默认值) |
+| 角度覆盖判断 | `sensor_models/in_sensor_coverage.m` | ✅ 已完成 | 前方扇区/全向 + 俯仰门限 |
+| 目标数据库 | `config/target_database.m` | ✅ 已完成 | 8个型号 (含 Y-20 运输机 / KJ-2000 预警机) |
 | 本机创建 | `ground_truth/entity_models/create_ownship.m` | ✅ 已完成 | |
 | 目标创建 | `ground_truth/entity_models/create_target.m` | ✅ 已完成 | 含options可选参数 |
 | 环境创建 | `ground_truth/entity_models/create_environment.m` | ✅ 已完成 | 地面雷达站+地形+WGS-84参数 |
@@ -577,15 +540,15 @@ IFF询问应答:
 | 综合识别 | `fusion/identification.m` | 🔲 占位 | ADS-B→IFF→ESM→航迹4级识别 |
 | 威胁评估 | `fusion/threat_assessment.m` | 🔲 占位 | 属性→类型→航迹3阶段评估 |
 | **平台内融合** | `fusion/run_platform_fusion.m` | ✅ 接口定义 | 6种机载传感器→platform_tracks |
-| **体系级融合** | `fusion/run_system_fusion.m` | ✅ 接口定义 | platform_tracks+地面雷达+**协作平台航迹**→system_tracks |
+| **体系级融合** | `fusion/run_system_fusion.m` | ✅ 接口定义 | platform_tracks+地面雷达→system_tracks |
 | **综合识别主控** | `fusion/run_identification.m` | ✅ 接口定义 | 4级识别: ADS-B>IFF>ESM>航迹推断 |
 | **威胁评估主控** | `fusion/run_threat_assessment.m` | ✅ 接口定义 | 三阶段评估→0-4级+告警 |
-| 融合主函数 | `fusion/run_fusion.m` | ✅ 更新 | 4模块串行调度器+**协作平台分平台融合** |
+| 融合主函数 | `fusion/run_fusion.m` | ✅ 更新 | 4模块串行调度器：平台内融合→体系级融合→识别→威胁评估 |
 | 融合RMSE | `evaluation/compute_fusion_metrics.m` | ✅ 已完成 | 按航迹+全局RMSE |
-| 动画初始化 | `visualization/animate_trajectories.m` | ✅ 已完成 | 预计算ENU+动态句柄+地面雷达站可视化(修复高度偏移BUG)+协作平台轨迹显示 |
-| 动画帧绘制 | `visualization/draw_anim_frame.m` | ✅ 已完成 | 高效更新XData/YData/ZData+协作平台动画 |
-| 仿真GUI | `simulation_gui.m` | ✅ 已完成 | uifigure版, CA加速度+动画回放+传感器覆盖+**协作平台配置界面** |
-| 典型场景 | `scenarios/scenario_dense_airspace.m` | ✅ 已完成 | 5目标场景 (B737/F-16/P-3C/BrahMos/MQ-9) |
+| 动画初始化 | `visualization/animate_trajectories.m` | ✅ 已完成 | 预计算ENU+动态句柄+地面雷达站可视化(修复高度偏移BUG) |
+| 动画帧绘制 | `visualization/draw_anim_frame.m` | ✅ 已完成 | 高效更新XData/YData/ZData |
+| 仿真GUI | `simulation_gui.m` | ✅ 已完成 | uifigure版, CA加速度+动画回放+传感器覆盖+地面雷达站配置 |
+| 默认随机场景 | `scenarios/scenario_random_airspace.m` | ✅ 已完成 | 50~100批随机目标, 6:1:1:1:0.5:0.5比例, 敌我5:5, 保证交叉+平行贴近航迹 (旧 scenario_dense_airspace 已删除) |
 
 ### 当前开发阶段
 **Phase 1: 场景生成仿真** ✅ 已完成
@@ -596,18 +559,39 @@ IFF询问应答:
 
 **Phase 2: 数据预处理与融合** ← 当前阶段 (接口已全部定义)
 - 4模块融合架构已确立: 平台内融合→体系级融合→综合识别→威胁评估
-- run_fusion.m 已重构为4模块串行调度器, 协作平台分别调用run_platform_fusion后汇入run_system_fusion
-- run_system_fusion.m 第4参数改为正式命名参数 `other_platform_tracks`
+- run_fusion.m 已重构为4模块串行调度器: 平台内融合→体系级融合→综合识别→威胁评估
+- run_system_fusion.m 当前正式签名为 `run_system_fusion(platform_tracks, ground_radar_meas, sim_config)`
 - animate_trajectories.m 修复了地面雷达站3D标记在高空本机场景下不可见的BUG (gz=-7950m→固定pole_h)
-- animate_trajectories.m + draw_anim_frame.m 已支持协作平台轨迹可视化与动画回放
-- simulation_gui.m 新增"🛩 协作平台配置..."按钮+配置对话框, 协作平台传感器仿真数据接入体系级融合
+- animate_trajectories.m + draw_anim_frame.m 当前显示本机、目标和地面雷达站, 外部协作平台分支已移除
+- simulation_gui.m 当前保留本机传感器配置和地面雷达站配置, 外部协作平台配置入口已移除
 - run_preprocessing.m 已增加 .onboard_meas / .ground_radar_meas 量测分离
 - animate_trajectories.m 2D地面雷达图例: 修复 `ishandle(gobjects(0))` 返回空数组导致 `&&` 报"输入必须为标量"的隐患: `h_gr_first` 改为在 `if ~isempty(gr_enu)` 块外初始化为 `[]`, 图例检查改为 `~isempty(h_gr_first) && ishandle(h_gr_first)`
-- **`pi` 变量遮蔽修复**: `animate_trajectories.m`/`draw_anim_frame.m`/`simulation_gui.m`/`run_fusion.m` 中所有 `for pi = 1:n_oplt` 等循环变量统一重命名为 `opi`/`pdi`，避免遮蔽 MATLAB 内置常量 `pi`（当 `n_oplt>0` 时会导致 `linspace(0, 2*pi, 180)` 使用错误的圆周率值）
+- **`pi` 变量遮蔽修复**: 循环变量避免命名为 `pi`，统一使用 `opi`/`pdi` 等名称，避免遮蔽 MATLAB 内置常量 `pi`。
 - **错误诊断增强**: `simulation_gui.m` catch块现在显示完整调用栈（最多8帧）并通过 `me.getReport` 将完整错误栈输出到 MATLAB 命令行，便于定位深层错误源
 - **坐标轴范围防护**: `animate_trajectories.m` 中 `xlims`/`ylims`/`zlims` 设置后增加有限性检查，若包含 NaN/Inf 或下界≥上界则使用安全默认值
 - simulation_gui.m catch块强化: 错误弹窗现输出 `函数名 第N行` 定位信息, 便于定位异常来源
 - **负高度航迹修复**: `simulation_gui.m` 中 `sim_config.ref_lla` 高度由本机飞行高度改为固定 0m（海平面），确保所有航迹ENU Z坐标 = 绝对海拔高度，低于本机高度的目标不再显示为负值
+- **信源性能参数对齐 (2026-06-17)**: 依据《信源性能参数0611(外发版)》重写 `config/sensor_params.m`:
+  - 机载传感器探测距离整体收缩至 ~80km 量级; 雷达改为 **RCS自适应距离** (R∝RCS^0.25, 基准≥20km@5m²) + 前方±90°/俯仰±30° 扇区覆盖
+  - **可测量要素裁剪**: 光电仅方位/俯仰(无测距/测速); 雷达告警(ESM)仅方位(meas_value改为标量); ADI(原IFF)仅上报飞机位置(经纬高), 不再输出敌我/类型/型号; 雷达加目标类型分组; ESM加敌我/类型/型号/先验可信度; TCAS加SL等级与告警类型码; ADS-B加NIC/NACv
+  - 所有数值设为"可配置默认值"(与规范表接近但不相同), 经各 ⚙ 传感器配置对话框可改; GUI传感器标签改为 光电告警/雷达告警/ADI; 覆盖范围绘制改为按参数读取, 雷达绘前方扇形
+  - 新增 `sensor_models/in_sensor_coverage.m` 统一处理角度覆盖
+- **默认随机场景 (2026-06-17)**: 依据《仿真场景设置》新增 `scenarios/scenario_random_airspace.m` 作为默认场景(删除旧 `scenario_dense_airspace.m`):
+  - 在探测范围内(默认水平≤80km)随机生成 50~100 批目标; 类型比例 6:1:1:1:0.5:0.5; 除民航外敌我 5:5; 保证 ≥1 组交叉航迹 + ≥1 组平行贴近航迹(间距=雷达距离分辨率×系数); 默认 CV
+  - 各类型高度/速度/RCS 范围由 `config/scenario_target_profiles.m` 给出默认值, GUI "场景配置" 对话框可逐类修改; 目标批数由 GUI "批数" 字段配置
+  - 地面雷达站设为 600km 探测威力, 数据链发送时延<10s
+- **场景v2需求确认 (2026-06-29)**: 依据《仿真场景设置v2》落实甲方确认值:
+  - 各类型 高度/速度/RCS 范围按 v2 表填入 `scenario_target_profiles.m`(速度 km/h→m/s; 单值RCS取定值): 民航 9-12km/194-250mps/RCS10-100; 战斗机 3-15km/194-444mps/RCS0.01; 直升机 15-5000m/28-78mps/RCS5; 导弹 50-1000m/194-833mps/RCS0.05; 运输机 3-13km/167-231mps/RCS60; 预警机 1-10.5km/83-153mps/RCS20
+  - 平行贴近航迹间距改为 **飞机最小接近距离 20m** (原按距离分辨率); **雷达距离分辨率 50m**, **雷达俯仰精度 3°** (均 v2 明确, 写入 `sensor_params.m`/`default_sim_config.m`)
+  - 雷达方位非360°(前方扇区)按信源Excel, 已实现; 目标批数按 v2 默认 **100** (GUI"批数"字段可配50~100)
+- **架构澄清与联调基础设施 (2026-07-01)**: 针对其他模块开发者的接口疑问, 澄清架构并补齐基础设施 (详见 `PROJECT_WORD_PLAN.md`):
+  - **数据流架构澄清**: 外部协作平台分支已从代码和流程中移除; 体系级融合的外部数据链信息源明确为地面雷达站。机载多传感器量测可汇总为单步 `all_sensor_meas` 供预处理/记录, 但不做跨传感器原始量测的数值融合; 正确顺序为本机内部关联→平台内融合→与地面雷达做体系级融合→目标识别→威胁评估(`run_threat_assessment` 已正确接收 `identity` 参数)
+  - **传感器更新标志位**: 新增 `sensor_models/sensor_update_due.m`, 用"采样计数跨越"替代旧的"连续时间mod取模"判据(旧判据在传感器数据率超过`1/(2*dt)`时会永远判定为到达采样时刻, 导致高频传感器如光电告警48Hz的真实节奏丢失); 所有7个传感器模型(radar/eoir/esm/iff/adsb/tcas/ground_radar)新增 `sensor_meas.updated` 布尔字段, 与 `n_detections` 区分"未采样"和"采样但0检测"两种语义
+  - **默认仿真步长下调**: `sim_config.dt` 由 0.1s 下调为 **0.02s(50Hz基础时钟)**, 当前最快传感器光电告警按48Hz标称数据率调度(15s样例720次采样), GUI 步长默认值同步更新
+  - **场景生成种子复现修复**: GUI"随机场景"按钮此前生成目标集合时未调用 `rng(seed)` (仅"运行仿真"按钮调用), 导致目标集合本身不受种子控制; 已修复为生成前先用 GUI"种子"字段设定 `rng`, 使目标集合与后续轨迹/噪声均可由种子完整复现(已运行验证: 同种子两次生成的目标集合逐字段相同)
+  - **样例数据**: 新增 `docs/generate_sample_data.m` + `docs/sample_data/`, 生成2组10批目标交叉场景样例(种子101/202, 15s@0.02s), 同时导出 `.mat`(完整保真) 和 `.json`(`jsonencode`, 供非MATLAB下游读取), 供其他模块早期联调
+  - **20目标双组垂直交叉样例**: 新增 `scenarios/scenario_crossing_groups20.m`, 生成A/B两组各10批目标, 两组航向近似垂直并在仿真中段短暂交叉; 目标类型比例按《仿真场景设置v2》折算为12民航/2战斗/2直升/2导弹/1运输/1预警, 最小接近距离沿用 `sim_config.scenario.min_approach_distance`(默认20m)。`docs/generate_sample_data.m` 现额外导出 `sample_03_groups20_perpendicular` 和 `sample_04_groups20_perpendicular`
+  - **文档整合**: 删除旧版 `PROJECT_DOC.md` 指针文件; `PROJECT_WORD_PLAN.md` 全面重写为"面向其他模块开发者"的接口文档, 新增术语中文对照表(§2)、各模块完整输入介绍(§7-8, 含重复以便单模块独立阅读)、数据复现与分发建议(§4.4)
 - 待实现: 坐标统一、时间同步、航迹起始、数据关联(GNN/JPDA)、EKF/UKF滤波
 
 ---
@@ -622,7 +606,7 @@ IFF询问应答:
 | ------ | ------ | ------ |
 | 仿真参数 | 左上 | 总时间、步长、随机种子 |
 | 本机配置 | 左中上 | 经纬度、高度、速度(NED)、运动模型、ω参数、**加速度(An/Ae/Ad)**、传感器勾选(6种) |
-| 目标配置 | 左中下 | 目标列表(listbox)、添加/删除/更新/加载场景按钮、型号/类型/敌我/位置/速度/RCS/运动模型/ω/**加速度(An/Ae/Ad)**/IFF/ADS-B/辐射源 |
+| 目标配置 | 左中下 | 目标列表(listbox)、添加/删除/更新、场景类型下拉框、生成场景/场景配置按钮、型号/类型/敌我/位置/速度/RCS/运动模型/ω/**加速度(An/Ae/Ad)**/IFF/ADS-B/辐射源 |
 | 运行控制 | 左中下 | 运行/停止/清除图形/导出结果/保存配置/加载配置 |
 | 回放控制 | 左底 | ▶播放/⏸暂停/⏮重置/速度(1x~50x)/步间隔(1~100步)/进度滑块 |
 | 3D可视化 | 右上 | axes3d, ENU坐标系, 自由旋转, 动画回放 |
@@ -639,7 +623,7 @@ GUI 通过 `ResizeFcn` 回调实现窗口缩放时的自适应布局:
 - **最小窗口尺寸**: 无强制最小值，但右侧宽度不小于200px、高度不小于200px
 
 ### 13.3 核心功能
-- **加载场景**: 一键加载 `scenario_dense_airspace` 预设场景
+- **目标场景生成**: 目标配置区提供场景类型下拉框，支持 `scenario_random_airspace` 默认密集空域场景(50~100批目标, 含交叉/平行贴近航迹)和 `scenario_crossing_groups20` 20目标双组垂直交叉调试场景。
 - **运动模型选择**: CV / CA / CT 下拉选择 (本机和各目标独立配置)
 - **CA加速度配置**: 选择CA运动模型时可设置 An(m/s²)、Ae(m/s²)、Ad(m/s²) 三轴加速度
 - **传感器勾选**: 6种传感器可独立启用/禁用
@@ -731,27 +715,5 @@ draw_anim_frame(anim_data, frame_idx)
 
 ## 15. 客户确认项（Initial Client Confirmations）
 
-为确保项目在航迹融合与威胁评估两大目标上与甲方期望一致，请甲方优先确认以下事项，并尽量提供示例数据或文档：
-
-- **项目优先级与成功指标**：确认主要目标（例如以航迹融合精度为主或以威胁评估为主）以及验收门槛（RMSE、关联准确率、识别率、最大允许延迟等）。
-- **输出格式与接口**：确认结果交付格式（`.mat`、`.json`等）、字段规范、API/文件路径与更新频率、所用坐标系（ECEF/NED/WGS-84）。
-- **传感器清单及参数**：提供将用于融合的全部传感器列表与参数（max_range、噪声/std、数据率、波束等），或确认由我方使用 `config/sensor_params.m` 中的默认值。
-- **真相数据与标注**：是否提供地面真相/标签用于验证；若有，请给出格式样例、时间对齐方式与目标ID映射规则。
-- **实时要求与性能目标**：确认是否需要在线实时处理（最大端到端延迟、吞吐目标、并发航迹数），以及拟运行的硬件环境（CPU/GPU/内存）。
-- **场景与目标配置**：确认需要验证的场景类型、场景数量、目标数量与分布、仿真时长和是否固定随机种子以保证可复现。
-- **威胁评估规则与策略**：提供现有威胁判定规则、门限、权重或授权我方按需求设计并给出示例判决用例。
-- **验收测试集与基线**：是否有参考基线或历史结果作为对比；若无，请定义验收测试用例（关键场景与指标阈值）。
-- **数据共享与安全级别**：数据分类（例如机密/受限/公开）、传输方式、脱敏/加密要求与访问权限控制。
-- **坐标与单位约定**：明确使用的坐标系与单位（距离 m、速度 m/s、角度 deg 或 rad、时间 s），及时间基准（UTC/local）。
-- **缺失/故障行为**：当部分传感器暂不可用或丢失时的期望系统行为（降级策略/回退规则）。
-- **随机性与复现性**：是否需要固定 `rng` seed 并保存以便复现试验结果。
-- **外部数据库与编号表**：提供型号数据库、ICAO/应答机编码、IFF 编码映射及其它识别库（或明确使用 `config/target_database.m`）。
-- **可视化与报告需求**：期望的可视化类型（静态图/回放/交互式）、报告模板与导出格式（PDF/CSV/JSON）。
-- **时间线与里程碑**：关键交付节点、演示/评审时间与最终验收时间表。
-- **合规与授权**：是否存在合规/出口管制/国防安全或特定保密等级要求影响交付方式。
-- **联络人与审批流程**：指定项目技术联系人、数据提供联系人与决策/审批流程（谁批准验收）。
-- **许可与第三方依赖**：是否允许使用特定第三方库或有需避免的许可证限制。
-- **验收标准与流程**：最终验收判定方式、需要的证明材料与验收文档格式。
-- **样例数据提交指引**：请甲方提供1–3个样例数据集（含时间戳/坐标/字段说明），并说明文件命名与传输方式。
-
-请甲方按优先级确认上述条目并尽量提供样例/文档；我方将在收到确认后据此完善 `preprocessing/` 与 `fusion/` 层实现、定义验收测试并更新开发计划。
+> 完整甲方确认清单(项目优先级/输出接口/真相标注/性能目标/威胁规则/验收基线/安全级别/联络审批等)
+> 已移至 [`docs/client_confirmations.md`](docs/client_confirmations.md)，供项目启动与验收对接使用。

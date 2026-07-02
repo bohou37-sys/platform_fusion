@@ -23,7 +23,8 @@ function sensor_meas = eoir_sensor(ground_truth, ownship_state, eoir_params, t, 
     sensor_meas.n_detections = 0;
     sensor_meas.detections   = [];
 
-    if mod(t, 1/eoir_params.data_rate) > ground_truth.sim_config.dt/2
+    sensor_meas.updated = sensor_update_due(k, ground_truth.sim_config.dt, eoir_params.data_rate);
+    if ~sensor_meas.updated
         return;
     end
 
@@ -49,10 +50,11 @@ function sensor_meas = eoir_sensor(ground_truth, ownship_state, eoir_params, t, 
             continue;
         end
 
-        % 视场角判断
-        fov = eoir_params.fov_wide / 2 * pi / 180; % 半视场角 (rad)
-        if abs(el_true) > fov || abs(az_true - pi) > fov
-            % 简化: 假设光电传感器朝前方
+        % 角度覆盖判断 (规范: 方位360°, 俯仰-90~+60°)
+        az_deg = az_true * 180 / pi;
+        el_deg = el_true * 180 / pi;
+        if ~in_sensor_coverage(az_deg, el_deg, eoir_params, ownship_state)
+            continue;
         end
 
         if rand() > eoir_params.pd
@@ -73,7 +75,16 @@ function sensor_meas = eoir_sensor(ground_truth, ownship_state, eoir_params, t, 
         sensor_meas.detections(det_count).meas_value     = [az_meas, el_meas];
         sensor_meas.detections(det_count).meas_cov       = meas_cov;
         sensor_meas.detections(det_count).meas_type      = 'az_el';
-        sensor_meas.detections(det_count).attributes     = struct();
+        % 光电告警上报类型 (规范: 0=不明, 1=导弹, 2=飞机)
+        attrs = struct();
+        if ~isfield(eoir_params, 'report_type_code') || eoir_params.report_type_code
+            if ground_truth.target_info(i).type_code == 4
+                attrs.target_type_code = 1;   % 导弹
+            else
+                attrs.target_type_code = 2;   % 飞机
+            end
+        end
+        sensor_meas.detections(det_count).attributes     = attrs;
     end
 
     sensor_meas.n_detections = det_count;

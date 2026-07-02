@@ -1,22 +1,23 @@
 function sensor_meas = iff_sensor(ground_truth, ownship_state, iff_params, t, k)
-% IFF_SENSOR IFF敌我识别系统传感器仿真模型
+% IFF_SENSOR ADI 协同位置上报传感器仿真模型 (规范信源: ADI)
 %
-% 模拟询问-应答敌我识别过程:
-% - 仅对携带IFF应答机的目标有效 (has_iff=true)
-% - 输出距离/方位角 + 敌我属性编码
+% 模拟装备 ADI-out 的军机协同上报:
+% - 仅对装备 ADI-out 的目标有效 (沿用 has_iff 字段标识)
+% - 规范: 仅上报飞机位置(经纬高), 精度由机载惯导决定;
+%   无法上报敌我属性、目标类型、目标型号
 %
 % 输入:
 %   ground_truth  - struct, 真相数据
 %   ownship_state - struct, 当前本机状态
-%   iff_params    - struct, IFF参数
+%   iff_params    - struct, ADI参数
 %   t             - 标量, 当前仿真时间 (s)
 %   k             - 整数, 当前时间步索引
 %
 % 输出:
 %   sensor_meas - struct
-%     .detections(d).meas_type = 'range_az_identity'
-%     .detections(d).meas_value = [range, az] (m, rad)
-%     .detections(d).attributes = struct (.identity_code, .altitude_reported)
+%     .detections(d).meas_type = 'adi_pos'
+%     .detections(d).meas_value = [lat, lon, alt] (deg, deg, m)
+%     .detections(d).attributes = struct (.target_state, .altitude_reported)
 
     sensor_meas.sensor_id    = 4;
     sensor_meas.sensor_type  = 'iff';
@@ -24,60 +25,54 @@ function sensor_meas = iff_sensor(ground_truth, ownship_state, iff_params, t, k)
     sensor_meas.n_detections = 0;
     sensor_meas.detections   = [];
 
-    if mod(t, 1/iff_params.data_rate) > ground_truth.sim_config.dt/2
+    sensor_meas.updated = sensor_update_due(k, ground_truth.sim_config.dt, iff_params.data_rate);
+    if ~sensor_meas.updated
         return;
     end
 
     det_count = 0;
     for i = 1:ground_truth.n_targets
-        % IFF只对携带应答机的目标有效
+        % ADI 只对装备 ADI-out 的目标有效 (沿用 has_iff 标识)
         if ~ground_truth.target_info(i).has_iff
             continue;
         end
 
         target_pos_ecef = ground_truth.target_traj(i).pos_ecef(:, k)';
-        pos_ned = ecef_to_ned(target_pos_ecef, ownship_state.pos_ecef, ownship_state.pos_lla);
-        [range_true, az_true, ~] = cartesian_to_spherical(pos_ned(1), pos_ned(2), pos_ned(3));
+        target_pos_lla  = ground_truth.target_traj(i).pos_lla(:, k)';
 
+        % 距离判断 (规范: 作用距离≥80km)
+        range_true = norm(target_pos_ecef - ownship_state.pos_ecef);
         if range_true > iff_params.max_range
             continue;
         end
 
-        % 应答概率
+        % 上报成功概率
         if rand() > iff_params.response_prob
             continue;
         end
 
-        % 添加测量噪声
-        sigma_r  = iff_params.sigma_range;
-        sigma_az = iff_params.sigma_az * pi / 180;
+        % ADI 仅上报飞机位置 (精度由机载惯导决定), 不报敌我/类型/型号
+        sigma_pos = 30; if isfield(iff_params, 'sigma_pos'); sigma_pos = iff_params.sigma_pos; end
+        sigma_alt = 20; if isfield(iff_params, 'sigma_alt'); sigma_alt = iff_params.sigma_alt; end
 
-        range_meas = max(range_true + sigma_r * randn(), 0);
-        az_meas    = az_true + sigma_az * randn();
+        lat_noise = sigma_pos / 111320 * randn();
+        lon_noise = sigma_pos / (111320 * cosd(target_pos_lla(1))) * randn();
+        lat_meas  = target_pos_lla(1) + lat_noise;
+        lon_meas  = target_pos_lla(2) + lon_noise;
+        alt_meas  = target_pos_lla(3) + sigma_alt * randn();
 
-        meas_cov = diag([sigma_r^2, sigma_az^2]);
+        meas_value = [lat_meas, lon_meas, alt_meas];
+        meas_cov   = diag([lat_noise^2 + eps, lon_noise^2 + eps, sigma_alt^2]);
 
-        % 身份信息
         attrs = struct();
-        % 应答正确性判断
-        if rand() < iff_params.error_prob
-            % 错误应答
-            attrs.identity_code = 0;  % 0=未知/错误
-            attrs.response_correct = false;
-        else
-            % 正确应答
-            attrs.identity_code = ground_truth.target_info(i).affiliation;
-            attrs.response_correct = true;
-        end
-        % 报告高度 (Mode C)
-        target_alt = ground_truth.target_traj(i).pos_lla(3, k);
-        attrs.altitude_reported = target_alt + 30*randn(); % 高度加噪
+        attrs.target_state      = 1;        % 1=发现 (0不明/1发现/2消失/3暂消/4作废/5改批)
+        attrs.altitude_reported = alt_meas;
 
         det_count = det_count + 1;
         sensor_meas.detections(det_count).target_id_true = ground_truth.target_info(i).id;
-        sensor_meas.detections(det_count).meas_value     = [range_meas, az_meas];
+        sensor_meas.detections(det_count).meas_value     = meas_value;
         sensor_meas.detections(det_count).meas_cov       = meas_cov;
-        sensor_meas.detections(det_count).meas_type      = 'range_az_identity';
+        sensor_meas.detections(det_count).meas_type      = 'adi_pos';
         sensor_meas.detections(det_count).attributes     = attrs;
     end
 

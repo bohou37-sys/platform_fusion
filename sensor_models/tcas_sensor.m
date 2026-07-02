@@ -25,7 +25,8 @@ function sensor_meas = tcas_sensor(ground_truth, ownship_state, tcas_params, t, 
     sensor_meas.n_detections = 0;
     sensor_meas.detections   = [];
 
-    if mod(t, 1/tcas_params.data_rate) > ground_truth.sim_config.dt/2
+    sensor_meas.updated = sensor_update_due(k, ground_truth.sim_config.dt, tcas_params.data_rate);
+    if ~sensor_meas.updated
         return;
     end
 
@@ -38,10 +39,17 @@ function sensor_meas = tcas_sensor(ground_truth, ownship_state, tcas_params, t, 
 
         % 计算相对位置
         pos_ned = ecef_to_ned(target_pos_ecef, ownship_state.pos_ecef, ownship_state.pos_lla);
-        [range_true, bearing_true, ~] = cartesian_to_spherical(pos_ned(1), pos_ned(2), pos_ned(3));
+        [range_true, bearing_true, el_true] = cartesian_to_spherical(pos_ned(1), pos_ned(2), pos_ned(3));
 
-        % 距离判断
+        % 距离判断 (规范: 作用距离≥80km)
         if range_true > tcas_params.max_range
+            continue;
+        end
+
+        % 角度覆盖判断 (规范: 方位360°, 俯仰-15~+20°)
+        az_deg = bearing_true * 180 / pi;
+        el_deg = el_true * 180 / pi;
+        if ~in_sensor_coverage(az_deg, el_deg, tcas_params, ownship_state)
             continue;
         end
 
@@ -79,6 +87,20 @@ function sensor_meas = tcas_sensor(ground_truth, ownship_state, tcas_params, t, 
         attrs = struct();
         attrs.alert_level = alert_level;
         attrs.tau_estimate = tau;
+        % 入侵告警类型码 (规范: 0无威胁/1交通TA/2决断RA/3接近飞机)
+        switch alert_level
+            case 'RA';   attrs.alert_type_code = 2;
+            case 'TA';   attrs.alert_type_code = 1;
+            otherwise;   attrs.alert_type_code = 0;
+        end
+        % 目标飞机灵敏度等级 SL (0无报告~7), 简化按距离粗分
+        if range_true < 10e3
+            attrs.sl_level = 5;
+        elseif range_true < 30e3
+            attrs.sl_level = 4;
+        else
+            attrs.sl_level = 3;
+        end
 
         det_count = det_count + 1;
         sensor_meas.detections(det_count).target_id_true = ground_truth.target_info(i).id;

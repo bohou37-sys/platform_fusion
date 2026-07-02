@@ -29,8 +29,9 @@ function simulation_gui()
     app.motion_labels = {'CV (匀速)', 'CA (匀加速)', 'CT (协调转弯)'};
 
     % 目标类型
-    app.type_codes  = [1, 2, 3, 4, 5, 6];
-    app.type_labels = {'战斗机(1)', '螺旋桨(2)', '直升机(3)', '导弹(4)', '无人机(5)', '民航(6)'};
+    app.type_codes  = [1, 2, 3, 4, 5, 6, 7, 8];
+    app.type_labels = {'战斗机(1)', '螺旋桨(2)', '直升机(3)', '导弹(4)', ...
+                       '无人机(5)', '民航(6)', '运输机(7)', '预警机(8)'};
 
     % 敌我属性
     app.affil_codes  = [0, 1, 2, 3];
@@ -38,7 +39,7 @@ function simulation_gui()
 
     % 传感器列表
     app.sensor_names = {'radar', 'eoir', 'esm', 'iff', 'adsb', 'tcas'};
-    app.sensor_labels = {'雷达', '光电红外', '电子支援', 'IFF', 'ADS-B', 'TCAS'};
+    app.sensor_labels = {'雷达', '光电告警', '雷达告警', 'ADI', 'ADS-B', 'TCAS'};
 
     % 回放状态 (提前初始化, 避免cb_close访问不存在字段)
     app.anim_data = [];
@@ -58,8 +59,9 @@ function simulation_gui()
     % 地面雷达站列表 (可在GUI中配置)
     default_cfg = default_sim_config();
     app.ground_radars = default_cfg.ground_radars;
-    % 协作机载平台列表 (可在GUI中配置)
-    app.other_platforms = [];  % struct数组, 每项含 id/name/pos_lla/vel_ned等字段
+    % 随机场景配置 (可在GUI"场景配置"对话框中修改)
+    app.scenario_profiles = scenario_target_profiles();
+    app.scenario_cfg = default_cfg.scenario;
 
     % ===== 创建主窗口 =====
     fig = uifigure('Name', '空域仿真与多传感器融合追踪系统', ...
@@ -104,7 +106,8 @@ function simulation_gui()
 
     sim_lbl_dt = uilabel(sim_grid, 'Text', '步长(s):', 'HorizontalAlignment', 'left');
     sim_lbl_dt.Layout.Row = 1; sim_lbl_dt.Layout.Column = 3;
-    app.h_sim_dt = uieditfield(sim_grid, 'text', 'Value', '0.1');
+    app.h_sim_dt = uieditfield(sim_grid, 'text', 'Value', '0.02', ...
+        'Tooltip', '需 <= 1/(最快传感器数据率); 当前最快为光电告警48Hz, 建议不高于0.02s');
     app.h_sim_dt.Layout.Row = 1; app.h_sim_dt.Layout.Column = 4;
 
     sim_lbl_seed = uilabel(sim_grid, 'Text', '种子:', 'HorizontalAlignment', 'left');
@@ -117,6 +120,12 @@ function simulation_gui()
     app.h_log_level = uidropdown(sim_grid, 'Items', {'关闭', '错误', '警告', '信息', '调试'}, ...
         'ItemsData', 1:5, 'Value', 3);
     app.h_log_level.Layout.Row = 2; app.h_log_level.Layout.Column = [2 3];
+
+    sim_lbl_scn = uilabel(sim_grid, 'Text', '批数:', 'HorizontalAlignment', 'left');
+    sim_lbl_scn.Layout.Row = 2; sim_lbl_scn.Layout.Column = 4;
+    app.h_scn_count = uieditfield(sim_grid, 'text', 'Value', '100', ...
+        'Tooltip', '随机场景目标批数 (v2文档100, 可配50~100)');
+    app.h_scn_count.Layout.Row = 2; app.h_scn_count.Layout.Column = [5 6];
 
     % ----- 本机配置区域 -----
     own_panel = uipanel(left_panel, 'Title', '本机配置', 'FontSize', 10, 'Scrollable', 'on');
@@ -177,10 +186,10 @@ function simulation_gui()
 
     own_lbl_sensors = uilabel(own_grid, 'Text', '传感器:', 'HorizontalAlignment', 'left');
     own_lbl_sensors.Layout.Row = 5; own_lbl_sensors.Layout.Column = 1;
-    sensor_grid = uigridlayout(own_grid, [4, 6]);
+    sensor_grid = uigridlayout(own_grid, [3, 6]);
     sensor_grid.Layout.Row = 5;
     sensor_grid.Layout.Column = [2 6];
-    sensor_grid.RowHeight = {24, 22, 24, 24};
+    sensor_grid.RowHeight = {24, 22, 24};
     sensor_grid.ColumnWidth = {'1x', '1x', '1x', '1x', '1x', '1x'};
     sensor_grid.Padding = [4 2 4 2];
     sensor_grid.RowSpacing = 2;
@@ -204,44 +213,47 @@ function simulation_gui()
         'Tooltip', '配置地面固定雷达站位置与参数');
     gr_cfg_btn.Layout.Row = 3;
     gr_cfg_btn.Layout.Column = [1 6];
-    % 协作机载平台配置按钮 (第4行)
-    oplt_cfg_btn = uibutton(sensor_grid, 'Text', '🛩 协作平台配置...', ...
-        'ButtonPushedFcn', @cb_open_other_platforms_config, ...
-        'FontSize', 9, 'FontColor', [0.2, 0.5, 0.0], ...
-        'Tooltip', '配置其他协作机载平台及其传感器');
-    oplt_cfg_btn.Layout.Row = 4;
-    oplt_cfg_btn.Layout.Column = [1 6];
-
     % ----- 目标配置区域 -----
     tgt_panel = uipanel(left_panel, 'Title', '目标配置', 'FontSize', 10, 'Scrollable', 'on');
     tgt_panel.Layout.Row = 3;
     tgt_grid = uigridlayout(tgt_panel, [2, 2]);
-    tgt_grid.RowHeight = {160, 340};
-    tgt_grid.ColumnWidth = {'1x', 100};
+    tgt_grid.RowHeight = {175, 155};
+    tgt_grid.ColumnWidth = {'1x', 110};
     tgt_grid.Padding = [8 8 12 10];
     tgt_grid.ColumnSpacing = 8;
+    tgt_grid.RowSpacing = 6;
     tgt_grid.Scrollable = 'on';
 
     app.h_target_list = uilistbox(tgt_grid, 'Items', {}, 'Value', {}, 'ValueChangedFcn', @cb_target_select);
     app.h_target_list.Layout.Row = 1;
     app.h_target_list.Layout.Column = 1;
 
-    btn_grid = uigridlayout(tgt_grid, [4, 1]);
-    btn_grid.RowHeight = {30, 30, 30, 30};
+    btn_grid = uigridlayout(tgt_grid, [6, 1]);
+    btn_grid.RowHeight = {24, 24, 24, 24, 24, 24};
     btn_grid.ColumnWidth = {'1x'};
     btn_grid.Padding = [2 2 2 2];
+    btn_grid.RowSpacing = 3;
     btn_grid.Layout.Row = 1;
     btn_grid.Layout.Column = 2;
     uibutton(btn_grid, 'Text', '添加', 'ButtonPushedFcn', @cb_add_target);
     uibutton(btn_grid, 'Text', '删除', 'ButtonPushedFcn', @cb_remove_target);
     uibutton(btn_grid, 'Text', '更新', 'ButtonPushedFcn', @cb_update_target);
-    uibutton(btn_grid, 'Text', '加载场景', 'ButtonPushedFcn', @cb_load_scenario, 'FontColor', [0.1, 0.4, 0.1]);
+    app.h_scn_type = uidropdown(btn_grid, ...
+        'Items', {'随机场景', '20目标交叉'}, ...
+        'ItemsData', {'random_airspace', 'groups20_perpendicular'}, ...
+        'Value', 'random_airspace', ...
+        'Tooltip', '选择目标场景生成方式');
+    uibutton(btn_grid, 'Text', '生成场景', 'ButtonPushedFcn', @cb_generate_random, ...
+        'FontColor', [0.1, 0.4, 0.1], 'Tooltip', '按所选场景生成目标批次');
+    uibutton(btn_grid, 'Text', '场景配置', 'ButtonPushedFcn', @cb_scenario_config, ...
+        'FontColor', [0.0, 0.3, 0.6], 'Tooltip', '配置随机场景的高度/速度/RCS范围等');
 
     param_grid = uigridlayout(tgt_grid, [6, 6]);
     param_grid.RowHeight = {22, 22, 22, 22, 22, 22};
     param_grid.ColumnWidth = {60, 70, 60, 70, 60, 70};
     param_grid.Padding = [2 2 2 2];
     param_grid.ColumnSpacing = 8;
+    param_grid.RowSpacing = 4;
     param_grid.Layout.Row = 2;
     param_grid.Layout.Column = [1 2];
 
@@ -317,7 +329,7 @@ function simulation_gui()
     flag_grid.Padding = [2 2 2 2];
     flag_grid.Layout.Row = 6;
     flag_grid.Layout.Column = [1 6];
-    app.h_tgt_iff = uicheckbox(flag_grid, 'Text', 'IFF应答', 'Value', false);
+    app.h_tgt_iff = uicheckbox(flag_grid, 'Text', 'ADI', 'Value', false);
     app.h_tgt_adsb = uicheckbox(flag_grid, 'Text', 'ADS-B', 'Value', false);
     app.h_tgt_emitter = uicheckbox(flag_grid, 'Text', '辐射源', 'Value', false);
 
@@ -376,7 +388,7 @@ function simulation_gui()
     app.h_show_radar_range = uicheckbox(sensor_grid, 'Text', '雷达', 'Value', false, 'ValueChangedFcn', @cb_toggle_sensor_range);
     app.h_show_eoir_range = uicheckbox(sensor_grid, 'Text', '光电', 'Value', false, 'ValueChangedFcn', @cb_toggle_sensor_range);
     app.h_show_esm_range = uicheckbox(sensor_grid, 'Text', 'ESM', 'Value', false, 'ValueChangedFcn', @cb_toggle_sensor_range);
-    app.h_show_iff_range = uicheckbox(sensor_grid, 'Text', 'IFF', 'Value', false, 'ValueChangedFcn', @cb_toggle_sensor_range);
+    app.h_show_iff_range = uicheckbox(sensor_grid, 'Text', 'ADI', 'Value', false, 'ValueChangedFcn', @cb_toggle_sensor_range);
     app.h_show_adsb_range = uicheckbox(sensor_grid, 'Text', 'ADS-B', 'Value', false, 'ValueChangedFcn', @cb_toggle_sensor_range);
     app.h_show_tcas_range = uicheckbox(sensor_grid, 'Text', 'TCAS', 'Value', false, 'ValueChangedFcn', @cb_toggle_sensor_range);
 
@@ -659,19 +671,68 @@ function simulation_gui()
         set(app.h_tgt_emitter, 'Value', tgt.is_emitter);
     end
 
-    function cb_load_scenario(~, ~)
-        % 加载预设场景 (dense_airspace)
+    function cb_generate_random(~, ~)
+        % 按《仿真场景设置》随机生成密集空域目标场景 (默认场景)
         app = get(fig, 'UserData');
+
+        scenario_type = 'random_airspace';
+        if isfield(app, 'h_scn_type') && isvalid(app.h_scn_type)
+            scenario_type = get(app.h_scn_type, 'Value');
+        end
+
+        % 读取目标批数 (随机场景可配, 文档要求50~100; 20目标交叉场景固定为20)
+        n_tgt = str2double(get(app.h_scn_count, 'Value'));
+        if isnan(n_tgt) || n_tgt < 1
+            n_tgt = app.scenario_cfg.n_targets;
+        end
+        n_tgt = round(n_tgt);
+        if strcmp(scenario_type, 'groups20_perpendicular')
+            n_tgt = 20;
+            set(app.h_scn_count, 'Value', '20');
+        else
+            set(app.h_scn_count, 'Value', num2str(n_tgt));
+        end
+
+        % 以本机当前经纬度作为分布中心
         sim_cfg_temp = default_sim_config();
-        [ownship_s, targets_s, ~] = scenario_dense_airspace(sim_cfg_temp);
+        own_lat = str2double(get(app.h_own_lat, 'Value'));
+        own_lon = str2double(get(app.h_own_lon, 'Value'));
+        if ~isnan(own_lat) && ~isnan(own_lon)
+            sim_cfg_temp.ref_lla = [own_lat, own_lon, 0];
+        end
+
+        % 组装随机场景选项 (使用GUI中配置的范围档案)
+        opts = app.scenario_cfg;
+        opts.n_targets = n_tgt;
+        opts.profiles  = app.scenario_profiles;
+
+        % 用GUI"种子"字段固定随机数状态, 使目标集合本身也可由种子复现
+        % (此前仅run_ground_truth内部rng(seed)使轨迹递推/传感器噪声可复现,
+        %  目标集合生成未受种子控制; 见 claude.md §4.4 "数据复现与分发")
+        seed_val = str2double(get(app.h_rng_seed, 'Value'));
+        if ~isnan(seed_val)
+            rng(seed_val);
+        end
+
+        switch scenario_type
+            case 'groups20_perpendicular'
+                opts.cross_time_s = sim_cfg_temp.t_total * 0.5;
+                opts.lane_spacing_m = 300;
+                opts.longitudinal_spacing_m = 250;
+                [ownship_s, targets_s, ~] = scenario_crossing_groups20(sim_cfg_temp, opts);
+                scenario_msg = '20目标双组垂直交叉场景';
+            otherwise
+                [ownship_s, targets_s, ~] = scenario_random_airspace(sim_cfg_temp, opts);
+                scenario_msg = '随机密集空域场景';
+        end
 
         % 填充本机参数
-    set(app.h_own_lat, 'Value', num2str(ownship_s.pos_lla(1)));
-    set(app.h_own_lon, 'Value', num2str(ownship_s.pos_lla(2)));
-    set(app.h_own_alt, 'Value', num2str(ownship_s.pos_lla(3)));
-    set(app.h_own_vn, 'Value', num2str(ownship_s.vel_ned(1)));
-    set(app.h_own_ve, 'Value', num2str(ownship_s.vel_ned(2)));
-    set(app.h_own_vd, 'Value', num2str(ownship_s.vel_ned(3)));
+        set(app.h_own_lat, 'Value', num2str(ownship_s.pos_lla(1)));
+        set(app.h_own_lon, 'Value', num2str(ownship_s.pos_lla(2)));
+        set(app.h_own_alt, 'Value', num2str(ownship_s.pos_lla(3)));
+        set(app.h_own_vn, 'Value', num2str(ownship_s.vel_ned(1)));
+        set(app.h_own_ve, 'Value', num2str(ownship_s.vel_ned(2)));
+        set(app.h_own_vd, 'Value', num2str(ownship_s.vel_ned(3)));
         own_motion_idx = find(strcmp(app.motion_models, ownship_s.motion_model), 1);
         if ~isempty(own_motion_idx)
             set(app.h_own_motion, 'Value', own_motion_idx);
@@ -680,11 +741,98 @@ function simulation_gui()
         % 填充目标
         app.targets = targets_s;
         app.target_count = length(targets_s);
-    update_target_listbox(app);
-    app = update_sensor_stats_table(app, app.results, app.playback_frame);
-    set(fig, 'UserData', app);
-    set(app.h_progress, 'Text', ...
-            sprintf('已加载预设场景: 多目标密集空域 (%d个目标)', length(targets_s)));
+        update_target_listbox(app);
+        app = update_sensor_stats_table(app, app.results, app.playback_frame);
+        set(fig, 'UserData', app);
+        set(app.h_progress, 'Text', ...
+            sprintf('已生成%s(%d批目标)', scenario_msg, length(targets_s)));
+    end
+
+    function cb_scenario_config(~, ~)
+        % 随机场景范围配置对话框: 各类型 高度/速度/RCS 范围 + 分布/分辨率参数
+        app = get(fig, 'UserData');
+        profs = app.scenario_profiles;
+        scfg  = app.scenario_cfg;
+        n_prof = numel(profs);
+
+        dlg = uifigure('Name', '随机场景配置', 'Position', [280, 160, 640, 460], ...
+            'Resize', 'off', 'WindowStyle', 'modal');
+        dgrid = uigridlayout(dlg, [4, 1]);
+        dgrid.RowHeight = {24, 200, 96, 40};
+        dgrid.Padding = [12 12 12 12];
+        dgrid.RowSpacing = 8;
+
+        uilabel(dgrid, 'Text', '各目标类型范围 (高度m / 速度m·s⁻¹ / RCS m²):', ...
+            'FontWeight', 'bold');
+
+        % 范围表格
+        col_names = {'类型', '高度↓', '高度↑', '速度↓', '速度↑', 'RCS↓', 'RCS↑'};
+        tdata = cell(n_prof, 7);
+        for r = 1:n_prof
+            tdata{r,1} = profs(r).name_cn;
+            tdata{r,2} = profs(r).alt_range(1);
+            tdata{r,3} = profs(r).alt_range(2);
+            tdata{r,4} = profs(r).speed_range(1);
+            tdata{r,5} = profs(r).speed_range(2);
+            tdata{r,6} = profs(r).rcs_range(1);
+            tdata{r,7} = profs(r).rcs_range(2);
+        end
+        h_tbl = uitable(dgrid, 'Data', tdata, 'ColumnName', col_names, ...
+            'ColumnEditable', [false, true, true, true, true, true, true], ...
+            'RowName', {});
+
+        % 标量参数区
+        sgrid = uigridlayout(dgrid, [2, 4]);
+        sgrid.RowHeight = {26, 26};
+        sgrid.ColumnWidth = {120, 90, 120, 90};
+        uilabel(sgrid, 'Text', '最小距离(km):');
+        h_rmin = uieditfield(sgrid, 'text', 'Value', num2str(scfg.min_range_m/1000));
+        uilabel(sgrid, 'Text', '最大距离(km):');
+        h_rmax = uieditfield(sgrid, 'text', 'Value', num2str(scfg.max_range_m/1000));
+        uilabel(sgrid, 'Text', '距离分辨率(m):');
+        h_rres = uieditfield(sgrid, 'text', 'Value', num2str(scfg.range_resolution));
+        uilabel(sgrid, 'Text', '平行间距系数:');
+        h_gapf = uieditfield(sgrid, 'text', 'Value', num2str(scfg.parallel_gap_factor));
+
+        ok_btn = uibutton(dgrid, 'Text', '✔ 保存配置', ...
+            'BackgroundColor', [0.2, 0.7, 0.3], 'FontColor', 'white', ...
+            'ButtonPushedFcn', @(~,~) do_save_scenario_cfg());
+
+        waitfor(dlg);
+
+        function do_save_scenario_cfg()
+            app2 = get(fig, 'UserData');
+            td = get(h_tbl, 'Data');
+            for rr = 1:n_prof
+                vals = cellfun(@to_num, td(rr, 2:7));
+                if any(isnan(vals))
+                    uialert(dlg, sprintf('第%d行存在无效数字', rr), '输入错误');
+                    return;
+                end
+                app2.scenario_profiles(rr).alt_range   = [vals(1), vals(2)];
+                app2.scenario_profiles(rr).speed_range = [vals(3), vals(4)];
+                app2.scenario_profiles(rr).rcs_range   = [vals(5), vals(6)];
+            end
+            rmin = str2double(get(h_rmin, 'Value'));
+            rmax = str2double(get(h_rmax, 'Value'));
+            rres = str2double(get(h_rres, 'Value'));
+            gapf = str2double(get(h_gapf, 'Value'));
+            if any(isnan([rmin, rmax, rres, gapf]))
+                uialert(dlg, '分布/分辨率参数存在无效数字', '输入错误');
+                return;
+            end
+            app2.scenario_cfg.min_range_m         = rmin * 1000;
+            app2.scenario_cfg.max_range_m         = rmax * 1000;
+            app2.scenario_cfg.range_resolution    = rres;
+            app2.scenario_cfg.parallel_gap_factor = gapf;
+            set(fig, 'UserData', app2);
+            set(app2.h_progress, 'Text', '随机场景配置已更新');
+            close(dlg);
+        end
+
+        function v = to_num(x)
+            if isnumeric(x); v = x; else; v = str2double(x); end
+        end
     end
 
     function cb_run_simulation(~, ~)
@@ -777,27 +925,6 @@ function simulation_gui()
         sim_config.ground_radars = app.ground_radars;
 
         % 协作机载平台轨迹生成
-        sim_config.other_platform_gt = [];
-        if ~isempty(app.other_platforms)
-            n_op = length(app.other_platforms);
-            op_gt_arr = struct('id', cell(1, n_op), 'name', cell(1, n_op), ...
-                               'traj', cell(1, n_op), 'affiliation', cell(1, n_op));
-            for opi = 1:n_op
-                op = app.other_platforms(opi);
-                op_entity = create_ownship(op.pos_lla, op.vel_ned, [0,0,0], ...
-                    op.sensors, op.motion_model, []);
-                op_entity.omega = op.omega;
-                if isfield(op, 'acc_ned')
-                    op_entity.acc_ned = op.acc_ned;
-                end
-                op_gt_arr(opi).id          = op.id;
-                op_gt_arr(opi).name        = op.name;
-                op_gt_arr(opi).traj        = generate_trajectory(op_entity, sim_config);
-                op_gt_arr(opi).affiliation = op.affiliation;
-            end
-            sim_config.other_platform_gt = op_gt_arr;
-        end
-
         % 设置运行状态
         app.sim_running = true;
         set(app.h_run_btn, 'Enable', 'off');
@@ -847,25 +974,6 @@ function simulation_gui()
                 ground_meas = run_ground_radar_models(ground_truth, sim_config, t, k);
                 results.ground_radar_meas_history{k} = ground_meas;
 
-                % 协作机载平台传感器仿真
-                other_platform_meas_k   = {};
-                other_platform_states_k = {};
-                if ~isempty(sim_config.other_platform_gt)
-                    for opi = 1:length(sim_config.other_platform_gt)
-                        og = sim_config.other_platform_gt(opi);
-                        op_state = struct( ...
-                            'pos_ecef', og.traj.pos_ecef(:, k)', ...
-                            'pos_lla',  og.traj.pos_lla(:, k)', ...
-                            'vel_ecef', og.traj.vel_ecef(:, k)', ...
-                            'attitude', [0, 0, 0], ...
-                            'sensors',  {app.other_platforms(opi).sensors}, ...
-                            'time', t, 'step', k);
-                        op_meas = run_sensor_models(ground_truth, op_state, sensor_config, t, k);
-                        other_platform_meas_k{end+1}   = op_meas; %#ok<AGROW>
-                        other_platform_states_k{end+1} = op_state; %#ok<AGROW>
-                    end
-                end
-
                 % 汇总所有量测
                 if ~isempty(ground_meas)
                     all_sensor_meas = [all_sensor_meas, ground_meas];
@@ -874,10 +982,6 @@ function simulation_gui()
 
                 % 第3层 数据预处理
                 preprocessed = run_preprocessing(all_sensor_meas, ownship_state, sim_config);
-                % 附加协作平台量测 (供体系级融合使用)
-                preprocessed.other_platform_meas   = other_platform_meas_k;
-                preprocessed.other_platform_states = other_platform_states_k;
-
                 % 第4层 融合处理 (占位)
                 [tracks, identity, threat] = run_fusion(preprocessed, sim_config);
                 results.fusion_tracks_history{k} = tracks;
@@ -1083,9 +1187,6 @@ function simulation_gui()
 
         % 地面雷达站配置
         cfg.ground_radars = app.ground_radars;
-        % 协作机载平台配置
-        cfg.other_platforms = app.other_platforms;
-
         % 目标列表 (保存目标的关键参数)
         cfg.n_targets = length(app.targets);
         cfg.targets = struct();
@@ -1199,11 +1300,6 @@ function simulation_gui()
         if isfield(cfg, 'ground_radars') && ~isempty(cfg.ground_radars)
             app.ground_radars = cfg.ground_radars;
         end
-        % 恢复协作机载平台配置
-        if isfield(cfg, 'other_platforms')
-            app.other_platforms = cfg.other_platforms;
-        end
-
         % 目标数量（兼容旧配置）
         n_targets = 0;
         if isfield(cfg, 'n_targets') && ~isempty(cfg.n_targets)
@@ -1449,15 +1545,16 @@ function simulation_gui()
         switch sname
             case 'radar'
                 param_defs = {
-                    'max_range',      '最大探测距离',  'm';
-                    'pd',             '检测概率',      '';
-                    'pfa',            '虚警概率',      '';
-                    'sigma_range',    '距离噪声σ',    'm';
-                    'sigma_az',       '方位角噪声σ', 'deg';
-                    'sigma_el',       '俯仰角噪声σ', 'deg';
-                    'sigma_rdot',     '速度噪声σ',    'm/s';
-                    'scan_rate',      '扫描速率',      'rpm';
-                    'data_rate',      '数据更新率',    'Hz';
+                    'ref_range',        '基准探测距离',  'm';
+                    'max_range',        '探测距离上限',  'm';
+                    'range_resolution', '距离分辨率',    'm';
+                    'az_halfwidth_deg', '前方半张角',    'deg';
+                    'pd',               '检测概率',      '';
+                    'sigma_range',      '距离噪声σ',    'm';
+                    'sigma_az',         '方位角噪声σ', 'deg';
+                    'sigma_el',         '俯仰角噪声σ', 'deg';
+                    'sigma_rdot',       '速度噪声σ',    'm/s';
+                    'data_rate',        '数据更新率',    'Hz';
                 };
             case 'eoir'
                 param_defs = {
@@ -1471,20 +1568,20 @@ function simulation_gui()
                 };
             case 'esm'
                 param_defs = {
-                    'max_range',   '最大截获距离',  'm';
-                    'sensitivity', '灵敏度',        'dBm';
-                    'sigma_az',    '方位角噪声σ', 'deg';
-                    'poi',         '截获概率',      '';
-                    'data_rate',   '数据率',        'Hz';
+                    'max_range',    '最大截获距离',  'm';
+                    'sigma_az',     '方位角噪声σ', 'deg';
+                    'poi',          '截获概率',      '';
+                    'data_rate',    '数据率',        'Hz';
+                    'conf_known',   '已知可信度',    '';
+                    'conf_unknown', '未知可信度',    '';
                 };
             case 'iff'
                 param_defs = {
-                    'max_range',          '有效距离',      'm';
-                    'response_prob',       '应答概率',      '';
-                    'error_prob',          '错误概率',      '';
-                    'sigma_range',         '距离噪声σ',    'm';
-                    'sigma_az',            '方位角噪声σ', 'deg';
-                    'interrogation_rate',  '询问速率',      'Hz';
+                    'max_range',     '作用距离',      'm';
+                    'response_prob', '上报概率',      '';
+                    'sigma_pos',     '位置噪声σ',    'm';
+                    'sigma_alt',     '高度噪声σ',    'm';
+                    'data_rate',     '更新率',        'Hz';
                 };
             case 'adsb'
                 param_defs = {
@@ -1496,11 +1593,12 @@ function simulation_gui()
                 };
             case 'tcas'
                 param_defs = {
-                    'max_range',   '最大监视距离', 'm';
-                    'sigma_range', '距离噪声σ',   'm';
-                    'sigma_alt',   '高度噪声σ',   'm';
-                    'ta_threshold','TA门限',       's';
-                    'ra_threshold','RA门限',       's';
+                    'max_range',     '最大监视距离', 'm';
+                    'sigma_range',   '距离噪声σ',   'm';
+                    'sigma_alt',     '高度噪声σ',   'm';
+                    'sigma_bearing', '方位噪声σ',   'deg';
+                    'ta_threshold',  'TA门限',       's';
+                    'ra_threshold',  'RA门限',       's';
                 };
             otherwise
                 param_defs = {};
@@ -2007,7 +2105,7 @@ function simulation_gui()
             close(app_data.h_eval_fig);
         end
 
-        eval_fig = uifigure('Name', '融合评估结果', 'Position', [200, 200, 420, 360]);
+        eval_fig = uifigure('Name', '占位航迹误差评估', 'Position', [200, 200, 420, 360]);
         eval_grid = uigridlayout(eval_fig, [2, 1]);
         eval_grid.RowHeight = {40, '1x'};
         eval_grid.ColumnWidth = {'1x'};
@@ -2015,9 +2113,9 @@ function simulation_gui()
 
         overall_rmse = results.fusion_metrics.overall_rmse_m;
         if isnan(overall_rmse)
-            summary_text = '融合评估: 暂无RMSE';
+            summary_text = '占位航迹误差: 暂无RMSE';
         else
-            summary_text = sprintf('融合评估: 全局RMSE = %.1f m', overall_rmse);
+            summary_text = sprintf('占位航迹误差: 全局RMSE = %.1f m', overall_rmse);
         end
         uilabel(eval_grid, 'Text', summary_text, 'FontWeight', 'bold');
 
@@ -2128,58 +2226,74 @@ function simulation_gui()
 
         % 传感器显示名称
         sensor_names_cn = struct('radar', '雷达', 'eoir', '光电', ...
-                                'esm', 'ESM', 'iff', 'IFF', ...
+                                'esm', '雷达告警', 'iff', 'ADI', ...
                                 'adsb', 'ADS-B', 'tcas', 'TCAS');
         display_name = sensor_names_cn.(sensor_type);
 
-        % 根据传感器类型确定范围和颜色
+        % 根据传感器类型确定范围(从参数读取)和颜色
         switch sensor_type
             case 'radar'
-                max_range = params.max_range;
+                % 雷达探测距离随RCS变化, 覆盖范围以基准距离绘制
+                if isfield(params, 'ref_range'); max_range = params.ref_range;
+                else;                            max_range = params.max_range; end
                 color = [1, 0, 0];  % 红色
                 line_style = '-';
                 line_width = 2;
-
             case 'eoir'
                 max_range = params.max_range_clear;
                 color = [0, 0.8, 0];  % 绿色
                 line_style = '-';
                 line_width = 2;
-
             case 'esm'
-                max_range = 400e3;  % 400km
+                max_range = params.max_range;
                 color = [0, 0, 1];  % 蓝色
                 line_style = '--';
                 line_width = 1.5;
-
             case 'iff'
-                max_range = 350e3;  % 350km
-                color = [1, 1, 0];  % 黄色
+                max_range = params.max_range;
+                color = [1, 1, 0];  % 黄色 (ADI)
                 line_style = '--';
                 line_width = 1.5;
-
             case 'adsb'
-                max_range = 370e3;  % 370km (200 NM)
+                max_range = params.max_range;
                 color = [0, 0.8, 0.8];  % 青色
                 line_style = ':';
                 line_width = 1.5;
-
             case 'tcas'
-                max_range = 70e3;  % 70km
+                max_range = params.max_range;
                 color = [1, 0, 1];  % 品红色
                 line_style = ':';
                 line_width = 1.5;
+            otherwise
+                max_range = 80e3;
+                color = [0.5, 0.5, 0.5];
+                line_style = '-';
+                line_width = 1;
         end
 
-        % 绘制2D圆圈
-        theta = linspace(0, 2*pi, 100);
-        x_circle = own_pos_enu(1) + max_range * cos(theta);  % E
-        y_circle = own_pos_enu(2) + max_range * sin(theta);  % N
-
-        % 显示在图例中
-        h2d = plot(app_data.h_axes2d, x_circle, y_circle, ...
-            'Color', color, 'LineStyle', line_style, 'LineWidth', line_width, ...
-            'DisplayName', sprintf('%s (%.0fkm)', display_name, max_range/1000));
+        % 方位覆盖: 前方扇区(雷达) 或 全向圆
+        az_mode = 'omni';
+        if isfield(params, 'az_mode'); az_mode = params.az_mode; end
+        if strcmpi(az_mode, 'front')
+            halfwidth = 90;
+            if isfield(params, 'az_halfwidth_deg'); halfwidth = params.az_halfwidth_deg; end
+            % 以正北为中心的扇形 (方位北起顺时针: E=R*sin(az), N=R*cos(az))
+            az = linspace(-halfwidth, halfwidth, 80);
+            x_arc = own_pos_enu(1) + max_range * sind(az);
+            y_arc = own_pos_enu(2) + max_range * cosd(az);
+            x_poly = [own_pos_enu(1), x_arc, own_pos_enu(1)];
+            y_poly = [own_pos_enu(2), y_arc, own_pos_enu(2)];
+            h2d = plot(app_data.h_axes2d, x_poly, y_poly, ...
+                'Color', color, 'LineStyle', line_style, 'LineWidth', line_width, ...
+                'DisplayName', sprintf('%s (%.0fkm/±%.0f°)', display_name, max_range/1000, halfwidth));
+        else
+            theta = linspace(0, 2*pi, 100);
+            x_circle = own_pos_enu(1) + max_range * cos(theta);  % E
+            y_circle = own_pos_enu(2) + max_range * sin(theta);  % N
+            h2d = plot(app_data.h_axes2d, x_circle, y_circle, ...
+                'Color', color, 'LineStyle', line_style, 'LineWidth', line_width, ...
+                'DisplayName', sprintf('%s (%.0fkm)', display_name, max_range/1000));
+        end
 
         % 保存句柄
         if ~isfield(app_data.sensor_range_handles_2d, sensor_type)
@@ -2444,115 +2558,5 @@ function simulation_gui()
             h.Visible = 'on';
         end
     end
-
-    % =========================================================
-    function cb_open_other_platforms_config(~, ~)
-    % 协作机载平台配置对话框
-    % 允许添加/删除协同平台, 每台平台可配置位置/速度/运动模型/传感器/属性
-        app2 = get(fig, 'UserData');
-        dlg = uifigure('Name', '协作机载平台配置', 'Position', [200, 150, 820, 480], ...
-            'Modal', true, 'Color', [0.95, 0.95, 0.95]);
-
-        dg = uigridlayout(dlg, [2, 1]);
-        dg.RowHeight = {'1x', 50};
-        dg.Padding   = [12 12 12 12];
-
-        % ----- 表格区域 -----
-        col_names = {'ID', '名称', '纬度(°)', '经度(°)', '高度(m)', ...
-                     'Vn(m/s)', 'Ve(m/s)', 'Vd(m/s)', '运动模型', ...
-                     '传感器(逗号分隔)', '敌我属性'};
-        col_fmt = {'numeric','char','numeric','numeric','numeric', ...
-                   'numeric','numeric','numeric', ...
-                   {'CV','CA','CT'}, 'char', ...
-                   {'hostile','friendly','civil','unknown'}};
-        col_edit = true(1, 11);
-        col_w    = {40, 70, 70, 70, 65, 60, 60, 60, 65, 130, 80};
-
-        % 将当前 other_platforms 转换为 cell data
-        n_op = length(app2.other_platforms);
-        tdata = {};
-        for opi = 1:n_op
-            op = app2.other_platforms(opi);
-            affil_str_map = containers.Map({1,2,3,0}, {'hostile','friendly','civil','unknown'});
-            tdata(end+1, :) = { ...
-                op.id, op.name, op.pos_lla(1), op.pos_lla(2), op.pos_lla(3), ...
-                op.vel_ned(1), op.vel_ned(2), op.vel_ned(3), ...
-                op.motion_model, strjoin(op.sensors, ','), ...
-                affil_str_map(op.affiliation)}; %#ok<AGROW>
-        end
-
-        ht = uitable(dg, 'ColumnName', col_names, 'ColumnFormat', col_fmt, ...
-            'ColumnEditable', col_edit, 'ColumnWidth', col_w, ...
-            'Data', tdata, 'RowName', {});
-        ht.Layout.Row = 1;
-
-        % ----- 按钮区域 -----
-        btn_grid = uigridlayout(dg, [1, 4]);
-        btn_grid.ColumnWidth = {100, 100, '1x', 120};
-        btn_grid.RowHeight   = {36};
-        btn_grid.Layout.Row  = 2;
-
-        uibutton(btn_grid, 'Text', '➕ 添加平台', 'ButtonPushedFcn', @cb_oplt_add);
-        uibutton(btn_grid, 'Text', '➖ 删除选中', 'ButtonPushedFcn', @cb_oplt_remove);
-        uilabel(btn_grid, 'Text', '');  % 占位
-        uibutton(btn_grid, 'Text', '✔ 确认关闭', 'ButtonPushedFcn', @cb_oplt_close, ...
-            'FontColor', [0.1, 0.4, 0.1]);
-
-        function cb_oplt_add(~, ~)
-            d = ht.Data;
-            next_id = size(d, 1) + 1;
-            d(end+1, :) = {next_id, sprintf('PLT-%d', next_id), ...
-                39.5, 116.5, 8000, 200, 50, 0, 'CV', 'radar,iff', 'friendly'};
-            ht.Data = d;
-        end
-
-        function cb_oplt_remove(~, ~)
-            sel = ht.Selection;
-            if isempty(sel), return; end
-            rows = unique(sel(:, 1));
-            d    = ht.Data;
-            d(rows, :) = [];
-            % 重新编号 ID
-            for ri = 1:size(d, 1)
-                d{ri, 1} = ri;
-            end
-            ht.Data = d;
-        end
-
-        function cb_oplt_close(~, ~)
-            d = ht.Data;
-            ops = [];
-            affil_map = struct('hostile', 1, 'friendly', 2, 'civil', 3, 'unknown', 0);
-            for ri = 1:size(d, 1)
-                if isempty(d{ri, 2}), continue; end
-                op_s           = struct();
-                op_s.id        = d{ri, 1};
-                op_s.name      = d{ri, 2};
-                op_s.pos_lla   = [d{ri,3}, d{ri,4}, d{ri,5}];
-                op_s.vel_ned   = [d{ri,6}, d{ri,7}, d{ri,8}];
-                op_s.motion_model = d{ri, 9};
-                op_s.omega     = 0;
-                op_s.acc_ned   = [0, 0, 0];
-                sens_str = strtrim(strsplit(d{ri, 10}, ','));
-                op_s.sensors   = sens_str(~cellfun(@isempty, sens_str));
-                affil_k        = d{ri, 11};
-                if isfield(affil_map, affil_k)
-                    op_s.affiliation = affil_map.(affil_k);
-                else
-                    op_s.affiliation = 2;
-                end
-                if isempty(ops)
-                    ops = op_s;
-                else
-                    ops(end+1) = op_s; %#ok<AGROW>
-                end
-            end
-            app2 = get(fig, 'UserData');
-            app2.other_platforms = ops;
-            set(fig, 'UserData', app2);
-            close(dlg);
-        end
-    end
-    % =========================================================
 
 end

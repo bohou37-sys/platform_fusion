@@ -142,25 +142,9 @@ function [tracks, identity, threat] = run_fusion(preprocessed, sim_config)
     % 将本机6种传感器量测融合为平台级航迹
     platform_tracks = run_platform_fusion(onboard_meas, ownship_state, sim_config);
 
-    % --- 协作平台融合 ---
-    % 对每个协作机载平台独立执行平台内融合, 汇总其航迹供体系级融合使用
-    other_plt_tracks = [];
-    if isfield(preprocessed, 'other_platform_meas') && ...
-            ~isempty(preprocessed.other_platform_meas)
-        for opi = 1:length(preprocessed.other_platform_meas)
-            op_meas   = preprocessed.other_platform_meas{opi};
-            op_state  = preprocessed.other_platform_states{opi};
-            op_tracks = run_platform_fusion(op_meas, op_state, sim_config);
-            for ti = 1:length(op_tracks)
-                op_tracks(ti).platform_id = opi;
-            end
-            other_plt_tracks = [other_plt_tracks, op_tracks]; %#ok<AGROW>
-        end
-    end
-
     % --- 模块2: 体系级融合 ---
-    % 将平台航迹与地面雷达量测、协作平台航迹融合为系统级航迹
-    system_tracks = run_system_fusion(platform_tracks, ground_radar_meas, sim_config, other_plt_tracks);
+    % 将本机平台航迹与地面雷达站量测融合为系统级航迹
+    system_tracks = run_system_fusion(platform_tracks, ground_radar_meas, sim_config);
 
     % --- 模块3: 综合识别 ---
     % 利用全传感器属性对系统级航迹进行多层级目标识别

@@ -24,7 +24,8 @@ function sensor_meas = adsb_sensor(ground_truth, ownship_state, adsb_params, t, 
     sensor_meas.n_detections = 0;
     sensor_meas.detections   = [];
 
-    if mod(t, 1/adsb_params.data_rate) > ground_truth.sim_config.dt/2
+    sensor_meas.updated = sensor_update_due(k, ground_truth.sim_config.dt, adsb_params.data_rate);
+    if ~sensor_meas.updated
         return;
     end
 
@@ -70,11 +71,13 @@ function sensor_meas = adsb_sensor(ground_truth, ownship_state, adsb_params, t, 
         meas_cov = diag([lat_noise^2, lon_noise^2, sigma_alt^2, ...
                          sigma_vel^2, sigma_vel^2, sigma_vel^2]);
 
-        % ADS-B属性信息
+        % ADS-B属性信息 (规范: 位置精度经NIC上报, 速度精度经NACv上报, S模式地址)
         attrs = struct();
         attrs.icao_code      = ground_truth.target_info(i).icao_code;
         attrs.callsign       = ground_truth.target_info(i).callsign;
         attrs.type_code_adsb = ground_truth.target_info(i).type_code;
+        if isfield(adsb_params, 'nic');  attrs.nic  = adsb_params.nic;  end
+        if isfield(adsb_params, 'nacv'); attrs.nacv = adsb_params.nacv; end
 
         det_count = det_count + 1;
         sensor_meas.detections(det_count).target_id_true = ground_truth.target_info(i).id;
