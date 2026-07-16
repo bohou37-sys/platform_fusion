@@ -545,7 +545,7 @@ IFF询问应答:
 | **威胁评估主控** | `fusion/run_threat_assessment.m` | ✅ 接口定义 | 三阶段评估→0-4级+告警 |
 | 融合主函数 | `fusion/run_fusion.m` | ✅ 更新 | 4模块串行调度器：平台内融合→体系级融合→识别→威胁评估 |
 | 融合RMSE | `evaluation/compute_fusion_metrics.m` | ✅ 已完成 | 按航迹+全局RMSE |
-| 动画初始化 | `visualization/animate_trajectories.m` | ✅ 已完成 | 预计算ENU+动态句柄+地面雷达站可视化(修复高度偏移BUG) |
+| 动画初始化 | `visualization/animate_trajectories.m` | ✅ 已完成 | 预计算ENU+动态句柄+地面雷达站可视化；图例对象为空或不支持点击回调时自动跳过增强交互，保证20目标场景可运行 |
 | 动画帧绘制 | `visualization/draw_anim_frame.m` | ✅ 已完成 | 高效更新XData/YData/ZData |
 | 仿真GUI | `simulation_gui.m` | ✅ 已完成 | uifigure版, CA加速度+动画回放+传感器覆盖+地面雷达站配置 |
 | 默认随机场景 | `scenarios/scenario_random_airspace.m` | ✅ 已完成 | 50~100批随机目标, 6:1:1:1:0.5:0.5比例, 敌我5:5, 保证交叉+平行贴近航迹 (旧 scenario_dense_airspace 已删除) |
@@ -566,6 +566,7 @@ IFF询问应答:
 - simulation_gui.m 当前保留本机传感器配置和地面雷达站配置, 外部协作平台配置入口已移除
 - run_preprocessing.m 已增加 .onboard_meas / .ground_radar_meas 量测分离
 - animate_trajectories.m 2D地面雷达图例: 修复 `ishandle(gobjects(0))` 返回空数组导致 `&&` 报"输入必须为标量"的隐患: `h_gr_first` 改为在 `if ~isempty(gr_enu)` 块外初始化为 `[]`, 图例检查改为 `~isempty(h_gr_first) && ishandle(h_gr_first)`
+- **图例兼容性修复 (2026-07-16)**: `animate_trajectories.m` 对3D/2D图例的 `ItemHitFcn` 赋值增加空对象、有效性和属性存在性检查。部分 MATLAB/uiaxes 组合在20目标图例创建时返回空对象，现会跳过"点击图例显隐"这一增强交互，不影响仿真、轨迹绘制和动画回放。
 - **`pi` 变量遮蔽修复**: 循环变量避免命名为 `pi`，统一使用 `opi`/`pdi` 等名称，避免遮蔽 MATLAB 内置常量 `pi`。
 - **错误诊断增强**: `simulation_gui.m` catch块现在显示完整调用栈（最多8帧）并通过 `me.getReport` 将完整错误栈输出到 MATLAB 命令行，便于定位深层错误源
 - **坐标轴范围防护**: `animate_trajectories.m` 中 `xlims`/`ylims`/`zlims` 设置后增加有限性检查，若包含 NaN/Inf 或下界≥上界则使用安全默认值

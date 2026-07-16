@@ -216,7 +216,11 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
         legend_n{end+1}  = tgt_names{ti}; %#ok<AGROW>
     end
     lg3d = legend(ax3d, legend_h, legend_n, 'Location', 'northeast', 'FontSize', 7);
-    lg3d.ItemHitFcn = @cb_legend_click;
+    % 部分 MATLAB/uiaxes 组合在图例条目较多时可能不返回图例对象。
+    % 图例点击显隐是增强功能，不能阻断仿真和动画初始化。
+    if ~isempty(lg3d) && isvalid(lg3d) && isprop(lg3d, 'ItemHitFcn')
+        lg3d.ItemHitFcn = @cb_legend_click;
+    end
 
     % 时间文本
     h_time_txt3d = title(ax3d, 't = 0.0s', 'FontSize', 12, 'FontWeight', 'bold');
@@ -336,7 +340,9 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
         legend_n2{end+1}  = '地面雷达站'; %#ok<AGROW>
     end
     lg2d = legend(ax2d, legend_h2, legend_n2, 'Location', 'northeast', 'FontSize', 7);
-    lg2d.ItemHitFcn = @cb_legend_click;
+    if ~isempty(lg2d) && isvalid(lg2d) && isprop(lg2d, 'ItemHitFcn')
+        lg2d.ItemHitFcn = @cb_legend_click;
+    end
 
     h_time_txt2d = title(ax2d, 't = 0.0s', 'FontSize', 11, 'FontWeight', 'bold');
 
