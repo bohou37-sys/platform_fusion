@@ -2532,8 +2532,9 @@ function simulation_gui()
         % 应用图例 (避免空图例调用错误)
         if ~isempty(handles)
             try
-                lg = legend(ax2d, handles, names, 'Location', 'northeast', 'FontSize', 7);
-                lg.ItemHitFcn = @cb_legend_item_click;
+                % R2022 及部分 uiaxes 环境中，图例点击回调与嵌套函数组合
+                % 可能导致解析或对象兼容性问题；图例仅用于显示，不绑定交互回调。
+                legend(ax2d, handles, names, 'Location', 'northeast', 'FontSize', 7);
             catch
                 % 如果legend设置失败则忽略
             end
@@ -2543,19 +2544,6 @@ function simulation_gui()
                 legend(ax2d, 'off');
             catch
             end
-        end
-    end
-
-    function cb_legend_item_click(~, evt)
-        % 点击图例条目时切换对应线的显示/隐藏
-        h = evt.Peer;
-        if ~isvalid(h)
-            return;
-        end
-        if strcmp(h.Visible, 'on')
-            h.Visible = 'off';
-        else
-            h.Visible = 'on';
         end
     end
 

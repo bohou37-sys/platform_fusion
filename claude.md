@@ -567,6 +567,7 @@ IFF询问应答:
 - run_preprocessing.m 已增加 .onboard_meas / .ground_radar_meas 量测分离
 - animate_trajectories.m 2D地面雷达图例: 修复 `ishandle(gobjects(0))` 返回空数组导致 `&&` 报"输入必须为标量"的隐患: `h_gr_first` 改为在 `if ~isempty(gr_enu)` 块外初始化为 `[]`, 图例检查改为 `~isempty(h_gr_first) && ishandle(h_gr_first)`
 - **图例兼容性修复 (2026-07-16)**: `animate_trajectories.m` 对3D/2D图例的 `ItemHitFcn` 赋值增加空对象、有效性和属性存在性检查。部分 MATLAB/uiaxes 组合在20目标图例创建时返回空对象，现会跳过"点击图例显隐"这一增强交互，不影响仿真、轨迹绘制和动画回放。
+- **R2022 GUI 解析兼容性修复 (2026-07-16)**: `simulation_gui.m` 的动态2D图例不再绑定嵌套的 `ItemHitFcn` 回调，避免部分 R2022/uiaxes 环境将文件末尾回调误判为脚本局部函数。动态2D图例仍正常显示；点击图例显隐功能仅在该GUI动态图例中取消，不影响仿真、轨迹或回放。
 - **`pi` 变量遮蔽修复**: 循环变量避免命名为 `pi`，统一使用 `opi`/`pdi` 等名称，避免遮蔽 MATLAB 内置常量 `pi`。
 - **错误诊断增强**: `simulation_gui.m` catch块现在显示完整调用栈（最多8帧）并通过 `me.getReport` 将完整错误栈输出到 MATLAB 命令行，便于定位深层错误源
 - **坐标轴范围防护**: `animate_trajectories.m` 中 `xlims`/`ylims`/`zlims` 设置后增加有限性检查，若包含 NaN/Inf 或下界≥上界则使用安全默认值
