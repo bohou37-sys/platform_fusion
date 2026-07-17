@@ -1,7 +1,7 @@
 function generate_sample_data()
 % GENERATE_SAMPLE_DATA 生成供其他模块开发者早期调试用的样例仿真数据
 %
-% 生成2组 10批目标(含交叉航迹)的简单仿真样例, 分别导出为:
+% 生成2组10批交叉样例和2组20批双组有界交叉样例, 分别导出为:
 %   docs/sample_data/sample_01_cross10.mat / .json
 %   docs/sample_data/sample_02_cross10.mat / .json
 %

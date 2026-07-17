@@ -83,8 +83,10 @@ flowchart TB
 | `default_sim_config` | 生成默认仿真配置 |
 | `sensor_params` | 生成默认传感器参数，是传感器参数单一可信源 |
 | `scenario_random_airspace` | 默认随机空域场景生成函数 |
+| `scenario_crossing_groups20` | 生成20批双组垂直有界交叉调试场景，整体固定10敌/10我 |
 | `create_ownship` / `create_target` | 创建本机 / 目标实体结构体 |
 | `run_ground_truth` | 生成本机和目标真值轨迹 |
+| `generate_relative_trajectory` | 按相对本机的有界轨迹生成目标真值；仅20目标调试场景使用 |
 | `run_sensor_models` | 调度本机6类传感器模型 |
 | `run_ground_radar_models` | 调度地面雷达站模型 |
 | `sensor_update_due` | 按传感器数据率判断当前步是否更新 |
@@ -295,6 +297,8 @@ sim_config.rng_seed        % 随机种子
 sim_config.ref_lla         % 参考点 [lat, lon, alt]
 sim_config.ground_radars   % 地面雷达站配置数组
 sim_config.scenario        % 随机场景配置
+sim_config.scenario.forward_offset_m     % 20目标场景相对本机前方有界区域中心距离，默认20km
+sim_config.scenario.bounded_amplitude_m  % 20目标场景横/纵向正弦摆幅，默认5km
 sim_config.ground_truth_ref % 占位调试用真值引用，正式算法不应依赖
 ```
 
@@ -326,7 +330,23 @@ ground_truth.target_info(i).type_code
 ground_truth.target_info(i).affiliation
 ground_truth.target_info(i).model_name
 ground_truth.target_info(i).rcs
+ground_truth.target_info(i).trajectory_mode % 'standard'标准轨迹 / 'relative_bounded'相对本机有界轨迹
 ```
+
+20目标专用输入字段 `targets(i).relative_path` 仅在 `scenario_crossing_groups20` 中存在：
+
+```matlab
+targets(i).relative_path.enabled                 % true时真值层启用相对有界轨迹
+targets(i).relative_path.direction               % 'eastbound'西向东 / 'southbound'北向南
+targets(i).relative_path.center_n_m              % 相对本机前向中心距离，m
+targets(i).relative_path.lane_offset_m           % 相对本机横向航路偏置，m
+targets(i).relative_path.longitudinal_offset_m   % 相对本机纵向航路偏置，m
+targets(i).relative_path.amplitude_m             % 半正弦摆幅，m
+targets(i).relative_path.cross_time_s            % 两组交叉时刻，s
+targets(i).relative_path.duration_s              % 专用轨迹总时长，s
+```
+
+`run_ground_truth` 发现该字段后调用 `generate_relative_trajectory`，否则仍调用普通 `generate_trajectory`；因此随机场景和手工配置的CV/CA/CT目标不受影响。
 
 ### 5.4 `preprocessed`
 
@@ -683,10 +703,10 @@ flowchart TD
 |---|---|
 | `docs/sample_data/sample_01_cross10.mat` / `.json` | 种子101，10批目标，15s，`dt=0.02s` |
 | `docs/sample_data/sample_02_cross10.mat` / `.json` | 种子202，10批目标，15s，`dt=0.02s` |
-| `docs/sample_data/sample_03_groups20_perpendicular.mat` / `.json` | 种子301，20批目标，A/B两组各10批，两组航向近似垂直并在中段短暂交叉 |
-| `docs/sample_data/sample_04_groups20_perpendicular.mat` / `.json` | 种子302，同上，随机速度/高度/RCS和敌我属性不同 |
+| `docs/sample_data/sample_03_groups20_perpendicular.mat` / `.json` | 种子301，20批目标，A/B两组各10批；重新生成后为相对本机有界交叉布局 |
+| `docs/sample_data/sample_04_groups20_perpendicular.mat` / `.json` | 种子302，同上，随机高度/RCS不同，整体敌我数量保持10:10 |
 
-20目标双组垂直交叉样例由 `scenarios/scenario_crossing_groups20.m` 生成。每组10批目标，A组大致西向东，B组大致南向北；两组类型合计比例按《仿真场景设置v2》折算为 12民航、2战斗机、2直升机、2导弹、1运输机、1预警机。最小接近距离约束使用 `sim_config.scenario.min_approach_distance`，默认20m；样例中采用300m航路间隔，保证交叉但不重合。
+20目标双组垂直交叉样例由 `scenarios/scenario_crossing_groups20.m` 生成。每组10批目标，A组相对本机大致西向东，B组大致北向南；`generate_relative_trajectory` 在每一个仿真步以本机当前位置为基准生成目标位置，因此本机持续前飞时目标不会落到本机后方。默认几何边界为前方约13.9--26.2km、最大水平距离约26.2km、最大方位偏角约18.2度，位于前向雷达方位扇区（±92度）和光电晴天31km作用距离内。两组类型合计比例按《仿真场景设置v2》折算为12民航、2战斗机、2直升机、2导弹、1运输机、1预警机；20批目标的阵营属性固定为10敌/10我。此处民航仅表示目标类型，保留其 ADS-B 等民航信源特性，不再强制使用阵营值3。最小接近距离使用 `sim_config.scenario.min_approach_distance`，默认20m；场景会解析检查跨组航迹对，默认布局理论最小水平间距约35.4m，若配置值提高则自动扩大航路间隔。这里保证的是距离/方位/俯仰的几何覆盖，不承诺每一帧都产生量测：雷达仍受RCS自适应距离和`pd`，光电仍受天气和`pd`影响。现有 `sample_03/04` 为修改前的快照；执行 `generate_sample_data()` 后会按此布局刷新。
 
 样例字段：
 

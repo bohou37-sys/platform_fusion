@@ -48,7 +48,8 @@ track/
 │   │   ├── motion_ca.m              # 匀加速运动模型 (Constant Acceleration)
 │   │   ├── motion_ct.m              # 协调转弯模型 (Constant Turn)
 │   │   ├── motion_composite.m       # 组合机动模型 (S形/螺旋/跃升/俯冲)
-│   │   └── generate_trajectory.m    # 轨迹生成器 (根据航路点序列+运动模型)
+│   │   ├── generate_trajectory.m    # 轨迹生成器 (根据航路点序列+运动模型)
+│   │   └── generate_relative_trajectory.m # 相对本机有界轨迹生成器 (20目标调试场景)
 │   ├── coordinate/                  # 坐标系管理
 │   │   ├── wgs84_to_ecef.m          # WGS-84 → ECEF
 │   │   ├── ecef_to_wgs84.m          # ECEF → WGS-84
@@ -515,6 +516,7 @@ IFF询问应答:
 | CT模型 | `ground_truth/motion_models/motion_ct.m` | ✅ 已完成 | 6维状态+omega参数 |
 | 组合机动 | `ground_truth/motion_models/motion_composite.m` | ✅ 已完成 | 切换CV/CA/CT |
 | 轨迹生成 | `ground_truth/motion_models/generate_trajectory.m` | ✅ 已完成 | 航路点+航段管理 |
+| 相对有界轨迹 | `ground_truth/motion_models/generate_relative_trajectory.m` | ✅ 已完成 | 相对本机逐步生成，供20目标调试场景保持前向几何覆盖 |
 | 坐标转换 | `ground_truth/coordinate/*.m` | ✅ 已完成 | 9个函数全部完成 (含cartesian_to_spherical) |
 | 真相层主函数 | `ground_truth/run_ground_truth.m` | ✅ 已完成 | |
 | 机载雷达 | `sensor_models/radar_sensor.m` | ✅ 已完成 | 距离/方位/俯仰/径向速度 |
@@ -545,7 +547,7 @@ IFF询问应答:
 | **威胁评估主控** | `fusion/run_threat_assessment.m` | ✅ 接口定义 | 三阶段评估→0-4级+告警 |
 | 融合主函数 | `fusion/run_fusion.m` | ✅ 更新 | 4模块串行调度器：平台内融合→体系级融合→识别→威胁评估 |
 | 融合RMSE | `evaluation/compute_fusion_metrics.m` | ✅ 已完成 | 按航迹+全局RMSE |
-| 动画初始化 | `visualization/animate_trajectories.m` | ✅ 已完成 | 预计算ENU+动态句柄+地面雷达站可视化；图例对象为空或不支持点击回调时自动跳过增强交互，保证20目标场景可运行 |
+| 动画初始化 | `visualization/animate_trajectories.m` | ✅ 已完成 | 预计算ENU+动态句柄+地面雷达站可视化；本机与目标轨迹/标记采用1:1显示比例；图例对象为空或不支持点击回调时自动跳过增强交互 |
 | 动画帧绘制 | `visualization/draw_anim_frame.m` | ✅ 已完成 | 高效更新XData/YData/ZData |
 | 仿真GUI | `simulation_gui.m` | ✅ 已完成 | uifigure版, CA加速度+动画回放+传感器覆盖+地面雷达站配置 |
 | 默认随机场景 | `scenarios/scenario_random_airspace.m` | ✅ 已完成 | 50~100批随机目标, 6:1:1:1:0.5:0.5比例, 敌我5:5, 保证交叉+平行贴近航迹 (旧 scenario_dense_airspace 已删除) |
@@ -592,7 +594,8 @@ IFF询问应答:
   - **默认仿真步长下调**: `sim_config.dt` 由 0.1s 下调为 **0.02s(50Hz基础时钟)**, 当前最快传感器光电告警按48Hz标称数据率调度(15s样例720次采样), GUI 步长默认值同步更新
   - **场景生成种子复现修复**: GUI"随机场景"按钮此前生成目标集合时未调用 `rng(seed)` (仅"运行仿真"按钮调用), 导致目标集合本身不受种子控制; 已修复为生成前先用 GUI"种子"字段设定 `rng`, 使目标集合与后续轨迹/噪声均可由种子完整复现(已运行验证: 同种子两次生成的目标集合逐字段相同)
   - **样例数据**: 新增 `docs/generate_sample_data.m` + `docs/sample_data/`, 生成2组10批目标交叉场景样例(种子101/202, 15s@0.02s), 同时导出 `.mat`(完整保真) 和 `.json`(`jsonencode`, 供非MATLAB下游读取), 供其他模块早期联调
-  - **20目标双组垂直交叉样例**: 新增 `scenarios/scenario_crossing_groups20.m`, 生成A/B两组各10批目标, 两组航向近似垂直并在仿真中段短暂交叉; 目标类型比例按《仿真场景设置v2》折算为12民航/2战斗/2直升/2导弹/1运输/1预警, 最小接近距离沿用 `sim_config.scenario.min_approach_distance`(默认20m)。`docs/generate_sample_data.m` 现额外导出 `sample_03_groups20_perpendicular` 和 `sample_04_groups20_perpendicular`
+  - **20目标双组垂直交叉样例**: `scenarios/scenario_crossing_groups20.m` 生成A/B两组各10批目标。`generate_relative_trajectory.m` 按本机当前位置逐步生成A组西向东、B组北向南的有界相对轨迹，默认始终位于本机前方约13.9--26.2km、最大水平距离约26.2km的几何覆盖区。目标类型比例为12民航/2战斗/2直升/2导弹/1运输/1预警；20批目标的阵营属性固定为10敌/10我，民航仅表示目标类型并保留 ADS-B 等信源特性。跨组航迹对按 `sim_config.scenario.min_approach_distance` 解析检查，默认最小水平间距约35.4m（阈值20m，必要时自动扩大航路间隔）。几何覆盖不等价于逐帧必有量测，雷达和光电仍保留RCS、天气与检测概率模型。`docs/generate_sample_data.m` 可重新导出 `sample_03_groups20_perpendicular` 和 `sample_04_groups20_perpendicular`
+  - **场景配置持久化**: GUI保存/加载MAT配置以及导出JSON时会保留20目标场景的 `relative_path`，避免重新加载后退化为普通CV轨迹。
   - **文档整合**: 删除旧版 `PROJECT_DOC.md` 指针文件; `PROJECT_WORD_PLAN.md` 全面重写为"面向其他模块开发者"的接口文档, 新增术语中文对照表(§2)、各模块完整输入介绍(§7-8, 含重复以便单模块独立阅读)、数据复现与分发建议(§4.4)
 - 待实现: 坐标统一、时间同步、航迹起始、数据关联(GNN/JPDA)、EKF/UKF滤波
 

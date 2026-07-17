@@ -41,6 +41,9 @@ function sim_config = default_sim_config()
     sim_config.scenario.range_resolution = 50;     % 雷达距离分辨率 (m, v2文档)
     sim_config.scenario.min_approach_distance = 20;% 飞机最小接近距离 (m, v2文档)=平行贴近航迹间距
     sim_config.scenario.parallel_gap_factor = 1.0; % 平行贴近间距 = 最小接近距离 × 此系数
+    % 20目标交叉调试场景专用: 相对本机的前方有界区域中心距离/横向摆幅 (m)
+    sim_config.scenario.forward_offset_m = 20e3;
+    sim_config.scenario.bounded_amplitude_m = 5e3;
 
     % 地面雷达站配置 (默认开启1个, 600km探测威力→数据链)
     sensor_cfg = sensor_params();

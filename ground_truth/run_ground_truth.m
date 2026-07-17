@@ -36,7 +36,14 @@ function ground_truth = run_ground_truth(ownship, targets, sim_config)
             fprintf('[真相层] 生成目标 %d 轨迹 (型号: %s, 运动模型: %s)...\n', ...
                 targets(i).id, targets(i).model_name, targets(i).motion_model);
         end
-        ground_truth.target_traj(i) = generate_trajectory(targets(i), sim_config);
+        uses_relative_path = isfield(targets(i), 'relative_path') && isstruct(targets(i).relative_path) ...
+                && isfield(targets(i).relative_path, 'enabled') && targets(i).relative_path.enabled;
+        if uses_relative_path
+            ground_truth.target_traj(i) = generate_relative_trajectory( ...
+                targets(i), ground_truth.ownship_traj, sim_config);
+        else
+            ground_truth.target_traj(i) = generate_trajectory(targets(i), sim_config);
+        end
 
         % 保存目标属性 (供后续传感器和评估使用)
         ground_truth.target_info(i).id          = targets(i).id;
@@ -51,6 +58,11 @@ function ground_truth = run_ground_truth(ownship, targets, sim_config)
         ground_truth.target_info(i).icao_code   = targets(i).icao_code;
         ground_truth.target_info(i).callsign    = targets(i).callsign;
         ground_truth.target_info(i).motion_model = targets(i).motion_model;
+        if uses_relative_path
+            ground_truth.target_info(i).trajectory_mode = 'relative_bounded';
+        else
+            ground_truth.target_info(i).trajectory_mode = 'standard';
+        end
     end
 
     % 时间戳

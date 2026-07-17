@@ -1205,6 +1205,9 @@ function simulation_gui()
             cfg.targets(ti).has_iff     = t.has_iff;
             cfg.targets(ti).has_adsb    = t.has_adsb;
             cfg.targets(ti).is_emitter  = t.is_emitter;
+            if isfield(t, 'relative_path') && isstruct(t.relative_path)
+                cfg.targets(ti).relative_path = t.relative_path;
+            end
         end
 
         % 选择导出格式
@@ -1324,6 +1327,9 @@ function simulation_gui()
                 end
                 tgt = create_target(ct.id, ct.type_code, ct.affiliation, ...
                     ct.pos_lla, ct.vel_ned, ct.rcs, ct.motion_model, [], opts);
+                if isfield(ct, 'relative_path') && isstruct(ct.relative_path)
+                    tgt.relative_path = ct.relative_path;
+                end
                 if isempty(app.targets)
                     app.targets = tgt;
                 else
@@ -2441,6 +2447,9 @@ function simulation_gui()
             fprintf(fid, '      "omega": %.4f,\n', t.omega);
             fprintf(fid, '      "has_iff": %s,\n', lower(mat2str(t.has_iff)));
             fprintf(fid, '      "has_adsb": %s,\n', lower(mat2str(t.has_adsb)));
+            if isfield(t, 'relative_path') && isstruct(t.relative_path)
+                fprintf(fid, '      "relative_path": %s,\n', jsonencode(t.relative_path));
+            end
             fprintf(fid, '      "is_emitter": %s\n', lower(mat2str(t.is_emitter)));
             if ti < cfg.n_targets
                 fprintf(fid, '    },\n');
