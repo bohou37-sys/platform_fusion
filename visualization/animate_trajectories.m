@@ -49,9 +49,6 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
     affil_names = {'未知', '敌方', '我方', '民航'};
     line_styles = {'-', '--', '-.'};
     motion_list = {'CV', 'CA', 'CT'};
-    marker_size_3d = 8;  % 本机/目标按1:1比例显示
-    marker_size_2d = 7;
-    trajectory_line_width = 2;
 
     % ===== 预计算本机 ENU =====
     own_traj = ground_truth.ownship_traj;
@@ -150,19 +147,20 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
     patch(ax3d, [xlims(1) xlims(2) xlims(2) xlims(1)], ...
                 [ylims(1) ylims(1) ylims(2) ylims(2)], ...
                 [0 0 0 0], ...
-                [0.85, 0.9, 0.85], 'FaceAlpha', 0.12, 'EdgeColor', 'none');
+                [0.85, 0.9, 0.85], 'FaceAlpha', 0.12, 'EdgeColor', 'none', ...
+                'HandleVisibility', 'off');
 
     % 起点标记 (静态)
     plot3(ax3d, own_enu(1,1), own_enu(2,1), own_enu(3,1), ...
-        'p', 'MarkerSize', marker_size_3d, 'MarkerFaceColor', [0,0.3,0.9], ...
-        'MarkerEdgeColor', 'k');
+        'p', 'MarkerSize', 14, 'MarkerFaceColor', [0,0.3,0.9], ...
+        'MarkerEdgeColor', 'k', 'HandleVisibility', 'off');
     text(ax3d, own_enu(1,1), own_enu(2,1), own_enu(3,1)+200, ...
         '本机起点', 'FontSize', 8, 'FontWeight', 'bold', ...
         'Color', [0,0.3,0.9], 'HorizontalAlignment', 'center');
     for ti = 1:n_targets
         plot3(ax3d, tgt_enu{ti}(1,1), tgt_enu{ti}(2,1), tgt_enu{ti}(3,1), ...
-            'o', 'MarkerSize', marker_size_3d, 'MarkerFaceColor', tgt_colors{ti}, ...
-            'MarkerEdgeColor', 'k');
+            'o', 'MarkerSize', 8, 'MarkerFaceColor', tgt_colors{ti}, ...
+            'MarkerEdgeColor', 'k', 'HandleVisibility', 'off');
         tinfo = ground_truth.target_info(ti);
         text(ax3d, tgt_enu{ti}(1,1), tgt_enu{ti}(2,1), tgt_enu{ti}(3,1)+200, ...
             sprintf('T%d %s', tinfo.id, tinfo.model_name), ...
@@ -200,30 +198,30 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
 
     % 动态线条和当前位置marker (初始为空)
     h_own_line3d = plot3(ax3d, NaN, NaN, NaN, '-', ...
-        'Color', [0,0.3,0.9], 'LineWidth', trajectory_line_width, 'DisplayName', '本机');
+        'Color', [0,0.3,0.9], 'LineWidth', 2.5, 'DisplayName', '本机');
     h_own_head3d = plot3(ax3d, NaN, NaN, NaN, 'o', ...
-        'MarkerSize', marker_size_3d, 'MarkerFaceColor', [0,0.3,0.9], ...
+        'MarkerSize', 10, 'MarkerFaceColor', [0,0.3,0.9], ...
         'MarkerEdgeColor', 'w', 'LineWidth', 1.5, 'HandleVisibility', 'off');
 
     h_tgt_line3d = cell(n_targets, 1);
     h_tgt_head3d = cell(n_targets, 1);
-    legend_h = h_own_line3d;
-    legend_n = {'本机'};
+    max_target_legend_entries = 48;  % R2022a 自动图例最多50项
     for ti = 1:n_targets
+        legend_visibility = 'on';
+        if ti > max_target_legend_entries
+            legend_visibility = 'off';
+        end
         h_tgt_line3d{ti} = plot3(ax3d, NaN, NaN, NaN, tgt_ls{ti}, ...
-            'Color', tgt_colors{ti}, 'LineWidth', trajectory_line_width, 'DisplayName', tgt_names{ti});
+            'Color', tgt_colors{ti}, 'LineWidth', 2, 'DisplayName', tgt_names{ti}, ...
+            'HandleVisibility', legend_visibility);
         h_tgt_head3d{ti} = plot3(ax3d, NaN, NaN, NaN, 'o', ...
-            'MarkerSize', marker_size_3d, 'MarkerFaceColor', tgt_colors{ti}, ...
+            'MarkerSize', 8, 'MarkerFaceColor', tgt_colors{ti}, ...
             'MarkerEdgeColor', 'w', 'LineWidth', 1.5, 'HandleVisibility', 'off');
-        legend_h(end+1) = h_tgt_line3d{ti}; %#ok<AGROW>
-        legend_n{end+1}  = tgt_names{ti}; %#ok<AGROW>
     end
-    lg3d = legend(ax3d, legend_h, legend_n, 'Location', 'northeast', 'FontSize', 7);
-    % 部分 MATLAB/uiaxes 组合在图例条目较多时可能不返回图例对象。
-    % 图例点击显隐是增强功能，不能阻断仿真和动画初始化。
-    if ~isempty(lg3d) && isvalid(lg3d) && isprop(lg3d, 'ItemHitFcn')
-        lg3d.ItemHitFcn = @cb_legend_click;
-    end
+    % R2022a 的 UIAxes 不支持 legend(ax, handles, labels, ...)，该调用会
+    % 返回 0x0 GraphicsPlaceholder。使用 DisplayName + show 兼容创建图例。
+    lg3d = legend(ax3d, 'show', 'Location', 'northeast', 'FontSize', 7);
+    configure_legend(lg3d);
 
     % 时间文本
     h_time_txt3d = title(ax3d, 't = 0.0s', 'FontSize', 12, 'FontWeight', 'bold');
@@ -248,7 +246,8 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
     for ri = 1:length(ring_radii)
         rv = ring_radii(ri);
         plot(ax2d, own_e0 + rv*cos(theta), own_n0 + rv*sin(theta), ':', ...
-            'Color', [0.6,0.6,0.6], 'LineWidth', 0.5);
+            'Color', [0.6,0.6,0.6], 'LineWidth', 0.5, ...
+            'HandleVisibility', 'off');
         text(ax2d, own_e0 + rv, own_n0, sprintf('%.0fkm', rv/1000), ...
             'FontSize', 7, 'Color', [0.5,0.5,0.5], ...
             'HorizontalAlignment', 'left', 'VerticalAlignment', 'bottom');
@@ -257,9 +256,11 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
     % 方位十字线
     r_max = max_range * 1.1;
     plot(ax2d, [own_e0, own_e0], [own_n0 - r_max, own_n0 + r_max], ':', ...
-        'Color', [0.7,0.7,0.7], 'LineWidth', 0.5);
+        'Color', [0.7,0.7,0.7], 'LineWidth', 0.5, ...
+        'HandleVisibility', 'off');
     plot(ax2d, [own_e0 - r_max, own_e0 + r_max], [own_n0, own_n0], ':', ...
-        'Color', [0.7,0.7,0.7], 'LineWidth', 0.5);
+        'Color', [0.7,0.7,0.7], 'LineWidth', 0.5, ...
+        'HandleVisibility', 'off');
     text(ax2d, own_e0, own_n0 + r_max*0.97, 'N', 'FontSize', 10, ...
         'FontWeight', 'bold', 'Color', [0.4,0.4,0.4], ...
         'HorizontalAlignment', 'center');
@@ -269,8 +270,8 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
 
     % 起点标记 (静态)
     plot(ax2d, own_enu(1,1), own_enu(2,1), 'p', ...
-        'MarkerSize', marker_size_2d, 'MarkerFaceColor', [0,0.3,0.9], ...
-        'MarkerEdgeColor', 'k');
+        'MarkerSize', 12, 'MarkerFaceColor', [0,0.3,0.9], ...
+        'MarkerEdgeColor', 'k', 'HandleVisibility', 'off');
     text(ax2d, own_enu(1,1), own_enu(2,1)+600, ...
         sprintf('本机 H=%.0fm', own_enu(3,1)), ...
         'FontSize', 7, 'FontWeight', 'bold', 'Color', [0,0.3,0.9], ...
@@ -278,8 +279,8 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
     for ti = 1:n_targets
         tinfo = ground_truth.target_info(ti);
         plot(ax2d, tgt_enu{ti}(1,1), tgt_enu{ti}(2,1), 'o', ...
-            'MarkerSize', marker_size_2d, 'MarkerFaceColor', tgt_colors{ti}, ...
-            'MarkerEdgeColor', 'k');
+            'MarkerSize', 7, 'MarkerFaceColor', tgt_colors{ti}, ...
+            'MarkerEdgeColor', 'k', 'HandleVisibility', 'off');
         text(ax2d, tgt_enu{ti}(1,1), tgt_enu{ti}(2,1)+500, ...
             sprintf('T%d %s\nH=%.0fm', tinfo.id, tinfo.model_name, tgt_enu{ti}(3,1)), ...
             'FontSize', 6, 'Color', tgt_colors{ti}, 'FontWeight', 'bold', ...
@@ -318,34 +319,28 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
     end
 
     % 动态线条和marker (初始空)
-    h_own_line2d = plot(ax2d, NaN, NaN, '-', 'Color', [0,0.3,0.9], 'LineWidth', trajectory_line_width, ...
+    h_own_line2d = plot(ax2d, NaN, NaN, '-', 'Color', [0,0.3,0.9], 'LineWidth', 2.5, ...
         'DisplayName', '本机');
-    h_own_head2d = plot(ax2d, NaN, NaN, 'o', 'MarkerSize', marker_size_2d, ...
+    h_own_head2d = plot(ax2d, NaN, NaN, 'o', 'MarkerSize', 9, ...
         'MarkerFaceColor', [0,0.3,0.9], 'MarkerEdgeColor', 'w', 'LineWidth', 1.5, ...
         'HandleVisibility', 'off');
 
     h_tgt_line2d = cell(n_targets, 1);
     h_tgt_head2d = cell(n_targets, 1);
-    legend_h2 = h_own_line2d;
-    legend_n2 = {'本机'};
     for ti = 1:n_targets
+        legend_visibility = 'on';
+        if ti > max_target_legend_entries
+            legend_visibility = 'off';
+        end
         h_tgt_line2d{ti} = plot(ax2d, NaN, NaN, tgt_ls{ti}, ...
-            'Color', tgt_colors{ti}, 'LineWidth', trajectory_line_width, 'DisplayName', tgt_names{ti});
-        h_tgt_head2d{ti} = plot(ax2d, NaN, NaN, 'o', 'MarkerSize', marker_size_2d, ...
+            'Color', tgt_colors{ti}, 'LineWidth', 2, 'DisplayName', tgt_names{ti}, ...
+            'HandleVisibility', legend_visibility);
+        h_tgt_head2d{ti} = plot(ax2d, NaN, NaN, 'o', 'MarkerSize', 7, ...
             'MarkerFaceColor', tgt_colors{ti}, 'MarkerEdgeColor', 'w', 'LineWidth', 1.5, ...
             'HandleVisibility', 'off');
-        legend_h2(end+1) = h_tgt_line2d{ti}; %#ok<AGROW>
-        legend_n2{end+1}  = tgt_names{ti}; %#ok<AGROW>
     end
-    % 将地面雷达站加入2D图例
-    if ~isempty(gr_enu) && ~isempty(h_gr_first) && ishandle(h_gr_first)
-        legend_h2(end+1) = h_gr_first;  %#ok<AGROW>
-        legend_n2{end+1}  = '地面雷达站'; %#ok<AGROW>
-    end
-    lg2d = legend(ax2d, legend_h2, legend_n2, 'Location', 'northeast', 'FontSize', 7);
-    if ~isempty(lg2d) && isvalid(lg2d) && isprop(lg2d, 'ItemHitFcn')
-        lg2d.ItemHitFcn = @cb_legend_click;
-    end
+    lg2d = legend(ax2d, 'show', 'Location', 'northeast', 'FontSize', 7);
+    configure_legend(lg2d);
 
     h_time_txt2d = title(ax2d, 't = 0.0s', 'FontSize', 11, 'FontWeight', 'bold');
 
@@ -374,6 +369,19 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
     anim_data.ax3d = ax3d;
     anim_data.ax2d = ax2d;
 
+end
+
+function configure_legend(lg)
+%CONFIGURE_LEGEND 安全配置 UIAxes 图例，兼容旧版 MATLAB 的空返回值。
+    if isempty(lg) || ~isvalid(lg)
+        return;
+    end
+    if isprop(lg, 'AutoUpdate')
+        lg.AutoUpdate = 'off';
+    end
+    if isprop(lg, 'ItemHitFcn')
+        lg.ItemHitFcn = @cb_legend_click;
+    end
 end
 
 function radii = compute_ring_radii_anim(max_range)

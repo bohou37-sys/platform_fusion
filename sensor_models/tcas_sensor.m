@@ -68,8 +68,8 @@ function sensor_meas = tcas_sensor(ground_truth, ownship_state, tcas_params, t, 
         % 估计碰撞时间 (Tau): 距离/接近速率
         target_vel_ecef = ground_truth.target_traj(i).vel_ecef(:, k)';
         rel_vel = target_vel_ecef - ownship_state.vel_ecef;
-        los_unit = pos_ned / max(range_true, 1);
-        closing_rate = -dot(rel_vel, los_unit); % 正值表示接近
+        los_unit_ecef = (target_pos_ecef - ownship_state.pos_ecef) / max(range_true, 1);
+        closing_rate = -dot(rel_vel, los_unit_ecef); % 正值表示接近
 
         if closing_rate > 0
             tau = range_true / closing_rate; % 碰撞时间 (s)

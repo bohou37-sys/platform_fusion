@@ -66,12 +66,13 @@ track/
 │   └── coordinate/             # 坐标系管理与转换
 ├── sensor_models/              # 第2层：传感器层
 ├── preprocessing/              # 第3层：预处理层
-├── fusion/                     # 第4层：融合层
+├── fusion/                     # 第4层：融合层 (调度器+体系级融合)
+├── platform_fusion/            # 第4层扩展：在线原生量测融合核心引擎 (30+文件)
 ├── visualization/              # 可视化工具
 ├── evaluation/                 # 性能评估
 ├── utils/                      # 通用工具函数
-├── tests/                      # 单元测试
-├── docs/sample_data/           # 10批/20批交叉场景联调样例
+├── tests/                      # 单元测试 (Phase D 冒烟测试)
+├── docs/                       # 设计报告 (Phase A/B/C/D) + 样例数据 + 参考文档
 └── results/                    # 仿真结果输出
 ```
 
@@ -107,7 +108,7 @@ simulation_gui
 
 在 GUI 的 **目标配置** 区选择场景类型后点击 **"生成场景"**：
 默认 **"随机场景"** 按《仿真场景设置》生成密集空域目标，**"批数"** 字段控制目标批数(50~100)；
-**"20目标交叉"** 固定生成两组各10批的有界交叉调试场景：A组相对本机大致西向东，B组大致北向南；真值层每步按本机位置生成相对轨迹，使全部目标始终位于前方约14--26km 的几何覆盖区。20批目标整体固定为10敌/10我；12批民航仅表示目标类型，仍保留 ADS-B 等民航信源特性。
+**"20目标交叉"** 固定生成两组各10批、近似垂直交叉行进的调试场景。
 **"场景配置"** 按钮可调整随机场景各类型高度/速度/RCS 范围。
 
 ### 4. 命令行生成场景
@@ -197,22 +198,24 @@ sim_config.t_total = 300;    % 总仿真时间 (秒)
 
 - [x] 场景生成、真相轨迹、传感器模型、GUI 可视化主链路已打通
 - [x] 默认随机场景 `scenario_random_airspace` 已接入，可生成 50~100 批目标
-- [x] 20目标双组垂直交叉样例 `scenario_crossing_groups20` 已接入样例数据生成和 GUI 目标配置区
-- [x] 传感器量测新增 `sensor_meas.updated`，用于区分"未到采样时刻"和"采样但0检测"
+- [x] 20目标双组垂直交叉样例 `scenario_crossing_groups20` 已接入
+- [x] **平台内在线原生量测融合** (`platform_fusion/`)：MDA分簇关联 + 批量EKF + 航迹管理
+- [x] **体系级融合** (`fusion/run_system_fusion.m`)：Phase D 完成 — 地面雷达跟踪 + T2TA五模块数据链融合 + 物理隔离 + 盲推外推 (1490行)
+- [x] 传感器量测新增 `sensor_meas.updated`，区分"未到采样时刻"和"采样但0检测"
 - [x] 已提供 10批交叉样例和 20目标双组垂直交叉样例：`docs/sample_data/`
-- [ ] 预处理层坐标转换、时间同步、格式统一仍为占位
-- [ ] 航迹关联、状态估计、真实平台内融合、体系级融合仍为占位
-- [ ] 综合识别和威胁评估已有接口，核心判决逻辑仍需实现
+- [x] 4个离线分析脚本 + 3份评估数据文件 + Phase D 冒烟测试
+- [ ] 预处理层坐标转换、时间同步、格式统一仍为占位 (`run_preprocessing` 做来源分流)
+- [ ] 综合识别 (`run_identification`) 和威胁评估 (`run_threat_assessment`) 接口完整，核心判决逻辑待实现
 
 ## 技术参考
 
 - 目标运动模型：CV/CA/CT 状态空间模型
 - 雷达方程与 Swerling RCS 起伏模型
 - 坐标系：WGS-84 / ECEF / NED / 载体坐标系
-- 时间同步：内插/外推法、拉格朗日插值法
-- 数据融合：EKF / UKF / 粒子滤波
-- 数据关联：最近邻法 / JPDA / MTT
-- 航迹融合：最大似然 / 信息去相关 / 协方差交叉
+- 数据融合：EKF / 批量EKF / 分簇MDA关联
+- 数据关联：GNN (最近邻) / JPDA / MHT / 冲突图分解
+- 航迹融合：T2TA (Track-to-Track Association) 模式
+- 航迹管理：位置命中累计 + 最小二乘初速 + M/N确认 + 滑行(coasting)
 
 
 仿真开始
@@ -232,10 +235,11 @@ for k = 1 : n_steps
    │       ├─ onboard_meas
    │       └─ ground_radar_meas
    │
-   ├─ run_platform_fusion() → platform_tracks
-   ├─ run_system_fusion()   → system_tracks/tracks
-   ├─ run_identification()  → identity
-   ├─ run_threat_assessment(system_tracks, identity, ...) → threat
+   ├─ run_fusion()          → [tracks, identity, threat]
+   │       ├─ run_platform_fusion()  → platform_fusion/ 在线原生量测融合引擎
+   │       ├─ run_system_fusion()    → 体系级T2TA (地面雷达+数据链延迟模拟)
+   │       ├─ run_identification()   → 综合识别
+   │       └─ run_threat_assessment() → 威胁评估
    │
    └─ 存入 history{k}
 

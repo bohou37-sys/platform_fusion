@@ -7,8 +7,21 @@ function simulation_gui()
 %   3. 配置仿真参数 (时长、步长)
 %   4. 运行仿真
 %   5. 3D轨迹可视化
-    % 添加路径
-    addpath(genpath(pwd));
+    % 从本文件位置解析工程路径，避免当前工作目录改变函数优先级。
+    project_root = fileparts(mfilename('fullpath'));
+    platform_fusion_root = fullfile(project_root, 'platform_fusion');
+    fusion_root = fullfile(project_root, 'fusion');
+    addpath(genpath(project_root), '-end');
+    addpath(platform_fusion_root, '-begin');
+
+    % GUI恢复调用fusion目录下的正式融合总入口。
+    expected_fusion_entry = fullfile(fusion_root, 'run_fusion.m');
+    actual_fusion_entry = which('run_fusion');
+    if isempty(actual_fusion_entry) || ~strcmpi(actual_fusion_entry, expected_fusion_entry)
+        error('simulation_gui:FusionEntryNotFound', ...
+            '平台融合入口解析失败，期望: %s，实际: %s', ...
+            expected_fusion_entry, actual_fusion_entry);
+    end
 
     % ===== 应用数据 (存储在figure的UserData中) =====
     app = struct();
@@ -947,6 +960,9 @@ function simulation_gui()
             results.fusion_identity_history = cell(n_steps, 1);
             results.fusion_threat_history = cell(n_steps, 1);
 
+            % 首次运行体系级融合时重置 persistent 状态
+            sim_config.reset_tracks = true;
+
             for k = 1:n_steps
                 % 检查停止
                 app = get(fig, 'UserData');
@@ -982,8 +998,10 @@ function simulation_gui()
 
                 % 第3层 数据预处理
                 preprocessed = run_preprocessing(all_sensor_meas, ownship_state, sim_config);
-                % 第4层 融合处理 (占位)
-                [tracks, identity, threat] = run_fusion(preprocessed, sim_config);
+                % 第4层 正式融合总调度
+                [tracks, identity, threat] = ...
+                    run_fusion(preprocessed, sim_config);
+                sim_config.reset_tracks = false;  % 仅首步重置, 后续保持状态
                 results.fusion_tracks_history{k} = tracks;
                 results.fusion_identity_history{k} = identity;
                 results.fusion_threat_history{k} = threat;
@@ -1205,9 +1223,6 @@ function simulation_gui()
             cfg.targets(ti).has_iff     = t.has_iff;
             cfg.targets(ti).has_adsb    = t.has_adsb;
             cfg.targets(ti).is_emitter  = t.is_emitter;
-            if isfield(t, 'relative_path') && isstruct(t.relative_path)
-                cfg.targets(ti).relative_path = t.relative_path;
-            end
         end
 
         % 选择导出格式
@@ -1327,9 +1342,6 @@ function simulation_gui()
                 end
                 tgt = create_target(ct.id, ct.type_code, ct.affiliation, ...
                     ct.pos_lla, ct.vel_ned, ct.rcs, ct.motion_model, [], opts);
-                if isfield(ct, 'relative_path') && isstruct(ct.relative_path)
-                    tgt.relative_path = ct.relative_path;
-                end
                 if isempty(app.targets)
                     app.targets = tgt;
                 else
@@ -2068,7 +2080,7 @@ function simulation_gui()
 
         all_ids = [];
         for k = 1:n_steps
-            tracks = results.fusion_tracks_history{k};
+            tracks = published_fusion_tracks(results.fusion_tracks_history{k});
             if isempty(tracks)
                 continue;
             end
@@ -2088,7 +2100,7 @@ function simulation_gui()
         end
 
         for k = 1:n_steps
-            tracks = results.fusion_tracks_history{k};
+            tracks = published_fusion_tracks(results.fusion_tracks_history{k});
             if isempty(tracks)
                 continue;
             end
@@ -2101,6 +2113,17 @@ function simulation_gui()
                 fused_enu{tidx}(:, k) = [pos_ned(2); pos_ned(1); -pos_ned(3)];
             end
         end
+    end
+
+    function tracks = published_fusion_tracks(tracks)
+        % GUI仅显示已建立航迹，未确认航迹仍在融合内部保留以等待确认。
+        if isempty(tracks) || ~isfield(tracks, 'status')
+            tracks = [];
+            return;
+        end
+        published_mask = ismember(string({tracks.status}), ...
+            ["confirmed", "coasting"]);
+        tracks = tracks(published_mask);
     end
 
     function app_data = show_fusion_evaluation(app_data, results)
@@ -2447,9 +2470,6 @@ function simulation_gui()
             fprintf(fid, '      "omega": %.4f,\n', t.omega);
             fprintf(fid, '      "has_iff": %s,\n', lower(mat2str(t.has_iff)));
             fprintf(fid, '      "has_adsb": %s,\n', lower(mat2str(t.has_adsb)));
-            if isfield(t, 'relative_path') && isstruct(t.relative_path)
-                fprintf(fid, '      "relative_path": %s,\n', jsonencode(t.relative_path));
-            end
             fprintf(fid, '      "is_emitter": %s\n', lower(mat2str(t.is_emitter)));
             if ti < cfg.n_targets
                 fprintf(fid, '    },\n');

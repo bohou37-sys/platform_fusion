@@ -68,7 +68,9 @@ function trajectory = generate_trajectory(entity, sim_config)
 
         trajectory.pos_lla(:, k) = cur_lla(:);
         trajectory.pos_ecef(:, k) = cur_ecef(:);
-        trajectory.vel_ecef(:, k) = vel_ned_k(:); % 简化: NED速度近似ECEF (待精确转换)
+        % 速度是向量，只做本时刻局部NED到ECEF的旋转，不叠加位置平移。
+        vel_ecef_k = ned_vector_to_ecef(vel_ned_k, cur_lla);
+        trajectory.vel_ecef(:, k) = vel_ecef_k(:);
 
         % 获取当前航段的运动模型
         seg = get_current_segment(segments, t);

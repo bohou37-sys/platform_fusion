@@ -54,9 +54,9 @@ function sensor_meas = ground_radar_sensor(ground_truth, radar_site, t, k)
             continue;
         end
 
-        los_unit = pos_ned / range_true;
         rel_vel = target_vel_ecef - radar_vel_ecef;
-        range_rate_true = dot(rel_vel, los_unit);
+        los_unit_ecef = (target_pos_ecef - radar_pos_ecef) / range_true;
+        range_rate_true = dot(rel_vel, los_unit_ecef);
 
         sigma_r    = radar_params.sigma_range;
         sigma_az   = radar_params.sigma_az * pi / 180;

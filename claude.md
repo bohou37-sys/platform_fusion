@@ -48,8 +48,7 @@ track/
 │   │   ├── motion_ca.m              # 匀加速运动模型 (Constant Acceleration)
 │   │   ├── motion_ct.m              # 协调转弯模型 (Constant Turn)
 │   │   ├── motion_composite.m       # 组合机动模型 (S形/螺旋/跃升/俯冲)
-│   │   ├── generate_trajectory.m    # 轨迹生成器 (根据航路点序列+运动模型)
-│   │   └── generate_relative_trajectory.m # 相对本机有界轨迹生成器 (20目标调试场景)
+│   │   └── generate_trajectory.m    # 轨迹生成器 (根据航路点序列+运动模型)
 │   ├── coordinate/                  # 坐标系管理
 │   │   ├── wgs84_to_ecef.m          # WGS-84 → ECEF
 │   │   ├── ecef_to_wgs84.m          # ECEF → WGS-84
@@ -59,7 +58,8 @@ track/
 │   │   ├── body_to_ecef.m           # 载体坐标系 → ECEF
 │   │   ├── radar_to_body.m          # 雷达天线坐标系 → 载体坐标系
 │   │   ├── cartesian_to_spherical.m # 直角坐标 → 极坐标 (NED→距离/方位/俯仰)
-│   │   └── spherical_to_cartesian.m # 极坐标 → 直角坐标
+│   │   ├── spherical_to_cartesian.m # 极坐标 → 直角坐标
+│   │   └── ned_vector_to_ecef.m     # NED速度向量→ECEF速度向量 (2026-07-16新增)
 │   └── run_ground_truth.m           # 真相层主调用函数 (生成所有实体的真实轨迹)
 │
 ├── sensor_models/                   # 第2层：传感器观测模型层
@@ -73,6 +73,7 @@ track/
 │   ├── tcas_sensor.m                # TCAS防撞系统传感器模型 ✅
 │   ├── check_visibility.m           # 可见性判断 (距离/视场角/遮挡) ✅
 │   ├── in_sensor_coverage.m         # 角度覆盖判断 (前方扇区/全向 + 俯仰门限) ✅
+│   ├── sensor_update_due.m          # 传感器采样时刻调度判断 ✅
 │   └── run_sensor_models.m          # 传感器层主调用函数 ✅
 │
 ├── preprocessing/                   # 第3层：数据处理与对齐层
@@ -82,15 +83,62 @@ track/
 │   ├── error_correction.m           # 系统误差校正 (安装误差/姿态角偏差) 🔲
 │   └── run_preprocessing.m          # 预处理层主调用函数 (占位透传) 🔲
 │
-├── fusion/                          # 第4层：融合与评估算法层
-│   ├── track_initiation.m           # 航迹起始 🔲
-│   ├── data_association.m           # 数据关联 (GNN/JPDA/MHT) 🔲
-│   ├── state_estimation.m           # 状态估计与滤波 (EKF/UKF/PF) 🔲
-│   ├── track_fusion.m               # 航迹融合 (ML/CI/IDF) 🔲
-│   ├── track_management.m           # 航迹管理 (创建/删除/合并/分裂) 🔲
-│   ├── identification.m             # 综合识别 (多层级判决) 🔲
-│   ├── threat_assessment.m          # 威胁评估 🔲
-│   └── run_fusion.m                 # 融合层主调用函数 (占位透传) 🔲
+├── fusion/                          # 第4层：融合与评估算法层 (调度器+接口)
+│   ├── run_fusion.m                 # 融合层总调度器 ✅ (4模块串行: 平台→体系→识别→威胁)
+│   ├── run_platform_fusion.m        # 平台内融合接口 ✅ (调用platform_fusion/在线链)
+│   ├── run_system_fusion.m          # 体系级融合 ✅ Phase D (1490行, 11 persistent)
+│   ├── run_identification.m         # 综合识别主控 🔶 (135行, 接口完整+占位逻辑)
+│   ├── run_threat_assessment.m      # 威胁评估主控 🔶 (160行, 接口完整+占位逻辑)
+│   ├── ground_radar_to_ecef.m       # 地面雷达球坐标→ECEF转换 ✅ (336行)
+│   ├── track_initiation.m           # 航迹起始 🔲 (占位, 实际逻辑在platform_fusion/)
+│   ├── data_association.m           # 数据关联 🔲 (占位, 实际逻辑在platform_fusion/)
+│   ├── state_estimation.m           # 状态估计 🔲 (占位, 实际逻辑在platform_fusion/)
+│   ├── track_fusion.m               # 航迹融合 🔲 (占位, 实际逻辑在platform_fusion/)
+│   ├── track_management.m           # 航迹管理 🔲 (占位, 实际逻辑在platform_fusion/)
+│   ├── identification.m             # 综合识别 🔲 (占位, 实际逻辑在platform_fusion/)
+│   └── threat_assessment.m          # 威胁评估 🔲 (占位, 实际逻辑在platform_fusion/)
+│
+├── platform_fusion/                 # 第4层扩展：在线原生量测融合核心引擎 ✅
+│   ├── run_platform_fusion_adapter.m # GUI适配层 (调用正式平台接口, 发布confirmed/coasting)
+│   ├── run_joint_online.m           # 联合在线运行入口 (独立仿真+评估+绘图)
+│   ├── step_track_master_online.m   # 单帧在线融合调度器
+│   ├── init_track_master_online.m   # 融合会话初始化 (航迹库/选项/缓存)
+│   ├── update_measurement_fusion_track_bank.m # 预测→关联→更新→起始→合并→删除 (53k)
+│   ├── track_master_measurements_to_fusion.m  # 传感器原始量测→统一原生量测适配
+│   ├── update_local_tracks_from_measurements.m # 局部航迹量测更新
+│   ├── initialize_local_track_from_measurement.m # 从量测初始化新航迹
+│   ├── native_measurement_model.m   # 原生量测模型 (预测+线性化+新息)
+│   ├── associate_mda_simple.m       # 分簇MDA关联 (冲突图分解+联合元组)
+│   ├── associate_gnn_simple.m       # GNN关联 (马氏距离+Hungarian)
+│   ├── associate_jpda_simple.m      # JPDA关联
+│   ├── associate_mht_window_simple.m # MHT滑窗关联
+│   ├── build_association_cost_simple.m # 关联代价矩阵构建
+│   ├── global_assignment_simple.m   # Hungarian全局分配
+│   ├── fuse_tracks_simple.m         # 航迹融合 (CI/加权)
+│   ├── update_fusion_track_bank.m   # 融合航迹库更新
+│   ├── evaluate_fusion_track_bank.m # 融合航迹库评估
+│   ├── finalize_track_master_online.m # 航迹确认/滑行/删除+真值投票
+│   ├── fusion_tracks_to_track_master.m # 内部状态→公开ECEF输出
+│   ├── track_master_ownship_to_fusion.m # 本机状态适配
+│   ├── ecef_to_enu_rotation.m       # ECEF→ENU旋转矩阵
+│   ├── lla_to_ecef.m                # LLA→ECEF转换
+│   ├── spherical_to_cartesian_cov_simple.m # 球坐标→直角坐标+协方差变换
+│   ├── native_measurement_template.m # 原生量测模板
+│   ├── local_track_template.m       # 局部航迹模板
+│   ├── fusion_track_template.m      # 融合航迹模板
+│   ├── joint_fusion_options.m       # 融合参数默认配置
+│   ├── option_value.m               # 参数读取辅助
+│   ├── sensor_is_due.m              # 传感器采样时刻判断
+│   ├── build_online_plot_result.m   # 在线绘图结果构建
+│   ├── plot_joint_online_results.m  # 联合在线结果绘图
+│   ├── plot_main_style_results.m    # 主样式结果绘图
+│   ├── plot_multifunction_radar_measurements.m # 雷达量测绘图
+│   ├── prepare_fixed_plot_positions.m # 固定绘图位置准备
+│   ├── write_joint_track_gif.m      # GIF动画导出 (当前暂停)
+│   ├── platform_fusion_demo.m       # 平台融合演示脚本
+│   ├── run_track_master_data.m      # 离线航迹数据处理
+│   ├── run_track_master_data_0708.m # 离线数据处理 (0708版)
+│   └── SIMULATION_GUI到平台融合数据模块关系.md # GUI→融合数据流文档
 │
 ├── visualization/                   # 第5层：仿真结果评估与呈现
 │   ├── plot_3d_scene.m              # 3D场景绘制 (ENU坐标系, 敌我颜色区分) ✅
@@ -105,10 +153,41 @@ track/
 │   ├── add_gaussian_noise.m         # 添加高斯噪声 ✅
 │   └── log_message.m                # 日志输出 ✅
 │
-├── tests/                           # 单元测试 (空目录)
+├── tests/                           # 单元测试
+│   └── test_phaseD_smoke.m          # Phase D物理隔离冒烟测试 ✅
 │
-└── results/                         # 仿真结果输出
-    └── (自动生成的结果文件)
+├── docs/                            # 设计报告与参考资料
+│   ├── client_confirmations.md      # 甲方确认清单
+│   ├── generate_sample_data.m       # 样例数据生成脚本
+│   ├── phaseA_implementation_report.md    # Phase A 地面雷达跟踪实施报告
+│   ├── phaseB_implementation_plan.md      # Phase B T2TF 详尽设计报告 (14章+附录)
+│   ├── phaseB_implementation_report.md    # Phase B T2TF 实施报告
+│   ├── phaseB_t2tf_design_report.md       # Phase B T2TF 设计报告
+│   ├── phaseC_implementation_report.md    # Phase C 微观埋点实施报告
+│   ├── phaseC_ghost_suppression_report.md # Phase C 重影抑制报告
+│   ├── phaseC_ghost_3d_fix_report.md      # Phase C 3D快照修复报告
+│   ├── phaseC_micro_expansion_report.md   # Phase C 微观扩展报告
+│   ├── phaseC_micro_instrumentation_report.md # Phase C 微观埋点仪器化报告
+│   ├── phaseC_fusion_algorithm_review.md  # Phase C 融合算法评审
+│   ├── phaseC2_kinematic_fusion_report.md # Phase C.2 OOSM运动学融合报告 (已回退)
+│   ├── phaseD_physical_isolation_report.md # Phase D 物理隔离重构报告
+│   ├── phaseD_safety_lock_3_report.md     # Phase D 安全锁3报告
+│   ├── phase_algo_timing_instrumentation_report.md # 算法计时仪器化报告
+│   ├── run_system_fusion_phaseA_implementation_plan.md # 体系级融合Phase A计划
+│   ├── run_system_fusion_status_report.md  # 体系级融合状态报告
+│   ├── 体系级关联融合算法模块_技术总结报告_草稿.md # 体系级融合技术总结
+│   ├── sample_data/                 # 样例数据 (10批/20批交叉场景)
+│   ├── 仿真场景设置.docx            # 甲方场景规格v1
+│   ├── 仿真场景设置v2.docx          # 甲方场景规格v2
+│   └── 信源性能参数0611（外发版）.xlsx # 传感器参数规格依据
+│
+├── results/                         # 仿真结果输出
+│   └── (自动生成的 .mat 结果文件)
+│
+├── analyze_algorithm_time.m         # 算法耗时离线分析脚本
+├── Ground_station_tracks_analyze.m  # 地面站航迹离线分析脚本
+├── T2TA_tracks_analyze.m            # T2TA关联航迹离线分析脚本
+├── T2TA_Correct_associationate_rate.m # T2TA正确关联率离线分析脚本
 ```
 
 ---
@@ -516,7 +595,6 @@ IFF询问应答:
 | CT模型 | `ground_truth/motion_models/motion_ct.m` | ✅ 已完成 | 6维状态+omega参数 |
 | 组合机动 | `ground_truth/motion_models/motion_composite.m` | ✅ 已完成 | 切换CV/CA/CT |
 | 轨迹生成 | `ground_truth/motion_models/generate_trajectory.m` | ✅ 已完成 | 航路点+航段管理 |
-| 相对有界轨迹 | `ground_truth/motion_models/generate_relative_trajectory.m` | ✅ 已完成 | 相对本机逐步生成，供20目标调试场景保持前向几何覆盖 |
 | 坐标转换 | `ground_truth/coordinate/*.m` | ✅ 已完成 | 9个函数全部完成 (含cartesian_to_spherical) |
 | 真相层主函数 | `ground_truth/run_ground_truth.m` | ✅ 已完成 | |
 | 机载雷达 | `sensor_models/radar_sensor.m` | ✅ 已完成 | 距离/方位/俯仰/径向速度 |
@@ -534,73 +612,136 @@ IFF询问应答:
 | 数据格式统一 | `preprocessing/data_format_unify.m` | 🔲 占位 | 异构量测→标准结构体 |
 | 误差校正 | `preprocessing/error_correction.m` | 🔲 占位 | 安装偏差/姿态漂移/大气折射 |
 | 预处理主函数 | `preprocessing/run_preprocessing.m` | 🔲 占位 | 透传+量测分离(onboard/ground_radar) |
-| 航迹起始 | `fusion/track_initiation.m` | 🔲 占位 | 单点/两点/交叉定位起始 |
-| 数据关联 | `fusion/data_association.m` | 🔲 占位 | GNN/JPDA/MHT, 马氏距离+Hungarian |
-| 状态估计 | `fusion/state_estimation.m` | 🔲 占位 | EKF/UKF/PF, CV预测占位 |
-| 航迹融合 | `fusion/track_fusion.m` | 🔲 占位 | ML/CI/IDF融合算法 |
-| 航迹管理 | `fusion/track_management.m` | 🔲 占位 | M/N确认+删除+合并逻辑 |
-| 综合识别 | `fusion/identification.m` | 🔲 占位 | ADS-B→IFF→ESM→航迹4级识别 |
-| 威胁评估 | `fusion/threat_assessment.m` | 🔲 占位 | 属性→类型→航迹3阶段评估 |
-| **平台内融合** | `fusion/run_platform_fusion.m` | ✅ 接口定义 | 6种机载传感器→platform_tracks |
-| **体系级融合** | `fusion/run_system_fusion.m` | ✅ 接口定义 | platform_tracks+地面雷达→system_tracks |
-| **综合识别主控** | `fusion/run_identification.m` | ✅ 接口定义 | 4级识别: ADS-B>IFF>ESM>航迹推断 |
-| **威胁评估主控** | `fusion/run_threat_assessment.m` | ✅ 接口定义 | 三阶段评估→0-4级+告警 |
-| 融合主函数 | `fusion/run_fusion.m` | ✅ 更新 | 4模块串行调度器：平台内融合→体系级融合→识别→威胁评估 |
+| 航迹起始(接口) | `fusion/track_initiation.m` | 🔲 占位接口 | 实际逻辑在 `platform_fusion/update_measurement_fusion_track_bank.m` |
+| 数据关联(接口) | `fusion/data_association.m` | 🔲 占位接口 | 实际逻辑在 `platform_fusion/associate_*.m` |
+| 状态估计(接口) | `fusion/state_estimation.m` | 🔲 占位接口 | 实际逻辑在 `platform_fusion/update_measurement_fusion_track_bank.m` (批量EKF) |
+| 航迹融合(接口) | `fusion/track_fusion.m` | 🔲 占位接口 | 实际逻辑在 `platform_fusion/fuse_tracks_simple.m` |
+| 航迹管理(接口) | `fusion/track_management.m` | 🔲 占位接口 | 实际逻辑在 `platform_fusion/finalize_track_master_online.m` |
+| 综合识别(接口) | `fusion/identification.m` | 🔲 占位接口 | 实际逻辑待实现 |
+| 威胁评估(接口) | `fusion/threat_assessment.m` | 🔲 占位接口 | 实际逻辑待实现 |
+| **平台内融合** | `fusion/run_platform_fusion.m` | ✅ 已完成 | 调用 `platform_fusion/` 在线原生量测融合链 (MDA+批量EKF+航迹管理), 不读取真值 |
+| **平台融合核心引擎** | `platform_fusion/step_track_master_online.m` | ✅ 已完成 | 单帧在线融合调度 (预测→关联→更新→起始→管理) |
+| **平台融合初始化** | `platform_fusion/init_track_master_online.m` | ✅ 已完成 | 跨帧航迹库+低维量测缓存+传感器属性汇总 |
+| **量测→航迹更新** | `platform_fusion/update_measurement_fusion_track_bank.m` | ✅ 已完成 | 预测→关联→更新→起始→合并→删除 (53k行) |
+| **量测适配** | `platform_fusion/track_master_measurements_to_fusion.m` | ✅ 已完成 | 传感器原始报告→统一原生量测 (position3d/azimuth1d等) |
+| **MDA分簇关联** | `platform_fusion/associate_mda_simple.m` | ✅ 已完成 | 冲突图分解+联合量测元组+收益优先近似 |
+| **GNN关联** | `platform_fusion/associate_gnn_simple.m` | ✅ 已完成 | 马氏距离+Hungarian全局最优分配 |
+| **航迹确认/管理** | `platform_fusion/finalize_track_master_online.m` | ✅ 已完成 | 位置命中累计+最小二乘初速+M/N确认+滑行+删除+真值投票 |
+| **联合在线入口** | `platform_fusion/run_joint_online.m` | ✅ 已完成 | 独立仿真+融合+评估+绘图; 支持预览模式+分簇MDA |
+| **GUI适配** | `platform_fusion/run_platform_fusion_adapter.m` | ✅ 已完成 | GUI调用适配, 发布confirmed/coasting航迹+识别+威胁 |
+| **体系级融合** | `fusion/run_system_fusion.m` | ✅ Phase D 完成 | 1490行, 11 persistent: Phase A(地面雷达跟踪)+B(五模块T2TF)+C(微观埋点)+D(物理隔离+盲推外推), T2TA纯关联模式 |
+| 地面雷达ECEF转换 | `fusion/ground_radar_to_ecef.m` | ✅ 已完成 | 球坐标→ECEF + 雅可比协方差变换 + rdot速度投影 (336行) |
+| **综合识别主控** | `fusion/run_identification.m` | 🔶 部分实现 | 135行, 4级识别接口完整, 核心判决逻辑占位(按速度粗略分类) |
+| **威胁评估主控** | `fusion/run_threat_assessment.m` | 🔶 部分实现 | 160行, 三阶段评估接口+几何量计算, 评分逻辑占位(全返回level=0) |
+| **融合主函数** | `fusion/run_fusion.m` | ✅ 已完成 | 272行, 4模块串行调度器+1Hz 3D空间全息快照落盘 |
+| 离线分析: 地面站航迹 | `Ground_station_tracks_analyze.m` | ✅ 已完成 | 地面雷达站航迹离线分析 |
+| 离线分析: T2TA航迹 | `T2TA_tracks_analyze.m` | ✅ 已完成 | T2TA关联航迹离线分析 |
+| 离线分析: T2TA正确率 | `T2TA_Correct_associationate_rate.m` | ✅ 已完成 | T2TA正确关联率离线分析 |
+| 离线分析: 算法耗时 | `analyze_algorithm_time.m` | ✅ 已完成 | 算法耗时离线分析 |
 | 融合RMSE | `evaluation/compute_fusion_metrics.m` | ✅ 已完成 | 按航迹+全局RMSE |
-| 动画初始化 | `visualization/animate_trajectories.m` | ✅ 已完成 | 预计算ENU+动态句柄+地面雷达站可视化；本机与目标轨迹/标记采用1:1显示比例；图例对象为空或不支持点击回调时自动跳过增强交互 |
+| 动画初始化 | `visualization/animate_trajectories.m` | ✅ 已完成 | 预计算ENU+动态句柄+地面雷达站可视化；R2022a UIAxes使用DisplayName图例，最多显示前48个目标，避免空图例对象报错和50项警告 |
 | 动画帧绘制 | `visualization/draw_anim_frame.m` | ✅ 已完成 | 高效更新XData/YData/ZData |
-| 仿真GUI | `simulation_gui.m` | ✅ 已完成 | uifigure版, CA加速度+动画回放+传感器覆盖+地面雷达站配置 |
+| 仿真GUI | `simulation_gui.m` | ✅ 已完成 | uifigure版；调用独立命名的`platform_fusion/run_platform_fusion_adapter.m`，不再与`fusion/run_fusion.m`同名抢占路径 |
 | 默认随机场景 | `scenarios/scenario_random_airspace.m` | ✅ 已完成 | 50~100批随机目标, 6:1:1:1:0.5:0.5比例, 敌我5:5, 保证交叉+平行贴近航迹 (旧 scenario_dense_airspace 已删除) |
 
 ### 当前开发阶段
-**Phase 1: 场景生成仿真** ✅ 已完成
-- 真相层（第1层）全部完成：运动模型(CV/CA/CT)、坐标转换(8个函数)、轨迹生成
-- 传感器模型层（第2层）全部完成：6种传感器仿真
-- GUI主控 `simulation_gui.m` 已完成 (含CA加速度配置+回放控制)
+
+**Phase 1: 场景生成与传感器仿真** ✅ 已完成
+- 真相层（第1层）全部完成：运动模型(CV/CA/CT/COMPOSITE)、坐标转换(10个函数含ned_vector_to_ecef)、轨迹生成
+- 传感器模型层（第2层）全部完成：6种机载传感器 + 地面雷达 + 可见性判断 + 角度覆盖 + sensor_update_due采样调度
+- GUI主控 `simulation_gui.m` 已完成 (含CA加速度配置+回放控制+传感器覆盖范围可视化)
 - 3D/2D可视化完成: 静态绘制 + 动画回放 (animate_trajectories + draw_anim_frame)
 
-**Phase 2: 数据预处理与融合** ← 当前阶段 (接口已全部定义)
-- 4模块融合架构已确立: 平台内融合→体系级融合→综合识别→威胁评估
-- run_fusion.m 已重构为4模块串行调度器: 平台内融合→体系级融合→综合识别→威胁评估
-- run_system_fusion.m 当前正式签名为 `run_system_fusion(platform_tracks, ground_radar_meas, sim_config)`
-- animate_trajectories.m 修复了地面雷达站3D标记在高空本机场景下不可见的BUG (gz=-7950m→固定pole_h)
-- animate_trajectories.m + draw_anim_frame.m 当前显示本机、目标和地面雷达站, 外部协作平台分支已移除
-- simulation_gui.m 当前保留本机传感器配置和地面雷达站配置, 外部协作平台配置入口已移除
-- run_preprocessing.m 已增加 .onboard_meas / .ground_radar_meas 量测分离
-- animate_trajectories.m 2D地面雷达图例: 修复 `ishandle(gobjects(0))` 返回空数组导致 `&&` 报"输入必须为标量"的隐患: `h_gr_first` 改为在 `if ~isempty(gr_enu)` 块外初始化为 `[]`, 图例检查改为 `~isempty(h_gr_first) && ishandle(h_gr_first)`
-- **图例兼容性修复 (2026-07-16)**: `animate_trajectories.m` 对3D/2D图例的 `ItemHitFcn` 赋值增加空对象、有效性和属性存在性检查。部分 MATLAB/uiaxes 组合在20目标图例创建时返回空对象，现会跳过"点击图例显隐"这一增强交互，不影响仿真、轨迹绘制和动画回放。
-- **R2022 GUI 解析兼容性修复 (2026-07-16)**: `simulation_gui.m` 的动态2D图例不再绑定嵌套的 `ItemHitFcn` 回调，避免部分 R2022/uiaxes 环境将文件末尾回调误判为脚本局部函数。动态2D图例仍正常显示；点击图例显隐功能仅在该GUI动态图例中取消，不影响仿真、轨迹或回放。
-- **`pi` 变量遮蔽修复**: 循环变量避免命名为 `pi`，统一使用 `opi`/`pdi` 等名称，避免遮蔽 MATLAB 内置常量 `pi`。
-- **错误诊断增强**: `simulation_gui.m` catch块现在显示完整调用栈（最多8帧）并通过 `me.getReport` 将完整错误栈输出到 MATLAB 命令行，便于定位深层错误源
-- **坐标轴范围防护**: `animate_trajectories.m` 中 `xlims`/`ylims`/`zlims` 设置后增加有限性检查，若包含 NaN/Inf 或下界≥上界则使用安全默认值
-- simulation_gui.m catch块强化: 错误弹窗现输出 `函数名 第N行` 定位信息, 便于定位异常来源
-- **负高度航迹修复**: `simulation_gui.m` 中 `sim_config.ref_lla` 高度由本机飞行高度改为固定 0m（海平面），确保所有航迹ENU Z坐标 = 绝对海拔高度，低于本机高度的目标不再显示为负值
-- **信源性能参数对齐 (2026-06-17)**: 依据《信源性能参数0611(外发版)》重写 `config/sensor_params.m`:
-  - 机载传感器探测距离整体收缩至 ~80km 量级; 雷达改为 **RCS自适应距离** (R∝RCS^0.25, 基准≥20km@5m²) + 前方±90°/俯仰±30° 扇区覆盖
-  - **可测量要素裁剪**: 光电仅方位/俯仰(无测距/测速); 雷达告警(ESM)仅方位(meas_value改为标量); ADI(原IFF)仅上报飞机位置(经纬高), 不再输出敌我/类型/型号; 雷达加目标类型分组; ESM加敌我/类型/型号/先验可信度; TCAS加SL等级与告警类型码; ADS-B加NIC/NACv
-  - 所有数值设为"可配置默认值"(与规范表接近但不相同), 经各 ⚙ 传感器配置对话框可改; GUI传感器标签改为 光电告警/雷达告警/ADI; 覆盖范围绘制改为按参数读取, 雷达绘前方扇形
-  - 新增 `sensor_models/in_sensor_coverage.m` 统一处理角度覆盖
-- **默认随机场景 (2026-06-17)**: 依据《仿真场景设置》新增 `scenarios/scenario_random_airspace.m` 作为默认场景(删除旧 `scenario_dense_airspace.m`):
-  - 在探测范围内(默认水平≤80km)随机生成 50~100 批目标; 类型比例 6:1:1:1:0.5:0.5; 除民航外敌我 5:5; 保证 ≥1 组交叉航迹 + ≥1 组平行贴近航迹(间距=雷达距离分辨率×系数); 默认 CV
-  - 各类型高度/速度/RCS 范围由 `config/scenario_target_profiles.m` 给出默认值, GUI "场景配置" 对话框可逐类修改; 目标批数由 GUI "批数" 字段配置
-  - 地面雷达站设为 600km 探测威力, 数据链发送时延<10s
-- **场景v2需求确认 (2026-06-29)**: 依据《仿真场景设置v2》落实甲方确认值:
-  - 各类型 高度/速度/RCS 范围按 v2 表填入 `scenario_target_profiles.m`(速度 km/h→m/s; 单值RCS取定值): 民航 9-12km/194-250mps/RCS10-100; 战斗机 3-15km/194-444mps/RCS0.01; 直升机 15-5000m/28-78mps/RCS5; 导弹 50-1000m/194-833mps/RCS0.05; 运输机 3-13km/167-231mps/RCS60; 预警机 1-10.5km/83-153mps/RCS20
-  - 平行贴近航迹间距改为 **飞机最小接近距离 20m** (原按距离分辨率); **雷达距离分辨率 50m**, **雷达俯仰精度 3°** (均 v2 明确, 写入 `sensor_params.m`/`default_sim_config.m`)
-  - 雷达方位非360°(前方扇区)按信源Excel, 已实现; 目标批数按 v2 默认 **100** (GUI"批数"字段可配50~100)
-- **架构澄清与联调基础设施 (2026-07-01)**: 针对其他模块开发者的接口疑问, 澄清架构并补齐基础设施 (详见 `PROJECT_WORD_PLAN.md`):
-  - **数据流架构澄清**: 外部协作平台分支已从代码和流程中移除; 体系级融合的外部数据链信息源明确为地面雷达站。机载多传感器量测可汇总为单步 `all_sensor_meas` 供预处理/记录, 但不做跨传感器原始量测的数值融合; 正确顺序为本机内部关联→平台内融合→与地面雷达做体系级融合→目标识别→威胁评估(`run_threat_assessment` 已正确接收 `identity` 参数)
-  - **传感器更新标志位**: 新增 `sensor_models/sensor_update_due.m`, 用"采样计数跨越"替代旧的"连续时间mod取模"判据(旧判据在传感器数据率超过`1/(2*dt)`时会永远判定为到达采样时刻, 导致高频传感器如光电告警48Hz的真实节奏丢失); 所有7个传感器模型(radar/eoir/esm/iff/adsb/tcas/ground_radar)新增 `sensor_meas.updated` 布尔字段, 与 `n_detections` 区分"未采样"和"采样但0检测"两种语义
-  - **默认仿真步长下调**: `sim_config.dt` 由 0.1s 下调为 **0.02s(50Hz基础时钟)**, 当前最快传感器光电告警按48Hz标称数据率调度(15s样例720次采样), GUI 步长默认值同步更新
-  - **场景生成种子复现修复**: GUI"随机场景"按钮此前生成目标集合时未调用 `rng(seed)` (仅"运行仿真"按钮调用), 导致目标集合本身不受种子控制; 已修复为生成前先用 GUI"种子"字段设定 `rng`, 使目标集合与后续轨迹/噪声均可由种子完整复现(已运行验证: 同种子两次生成的目标集合逐字段相同)
-  - **样例数据**: 新增 `docs/generate_sample_data.m` + `docs/sample_data/`, 生成2组10批目标交叉场景样例(种子101/202, 15s@0.02s), 同时导出 `.mat`(完整保真) 和 `.json`(`jsonencode`, 供非MATLAB下游读取), 供其他模块早期联调
-  - **20目标双组垂直交叉样例**: `scenarios/scenario_crossing_groups20.m` 生成A/B两组各10批目标。`generate_relative_trajectory.m` 按本机当前位置逐步生成A组西向东、B组北向南的有界相对轨迹，默认始终位于本机前方约13.9--26.2km、最大水平距离约26.2km的几何覆盖区。目标类型比例为12民航/2战斗/2直升/2导弹/1运输/1预警；20批目标的阵营属性固定为10敌/10我，民航仅表示目标类型并保留 ADS-B 等信源特性。跨组航迹对按 `sim_config.scenario.min_approach_distance` 解析检查，默认最小水平间距约35.4m（阈值20m，必要时自动扩大航路间隔）。几何覆盖不等价于逐帧必有量测，雷达和光电仍保留RCS、天气与检测概率模型。`docs/generate_sample_data.m` 可重新导出 `sample_03_groups20_perpendicular` 和 `sample_04_groups20_perpendicular`
-  - **场景配置持久化**: GUI保存/加载MAT配置以及导出JSON时会保留20目标场景的 `relative_path`，避免重新加载后退化为普通CV轨迹。
-  - **文档整合**: 删除旧版 `PROJECT_DOC.md` 指针文件; `PROJECT_WORD_PLAN.md` 全面重写为"面向其他模块开发者"的接口文档, 新增术语中文对照表(§2)、各模块完整输入介绍(§7-8, 含重复以便单模块独立阅读)、数据复现与分发建议(§4.4)
-- 待实现: 坐标统一、时间同步、航迹起始、数据关联(GNN/JPDA)、EKF/UKF滤波
+**Phase 2: 平台内在线原生量测融合** ✅ 已完成 (2026-07-17)
+- `platform_fusion/` 目录实现完整的在线原生量测融合引擎:
+  - 跨帧持久会话管理 (step_track_master_online + init_track_master_online)
+  - 6类机载传感器量测适配为统一原生量测 (position3d/azimuth1d/range_az_el_rdot等)
+  - 分簇MDA关联 (冲突图分解+联合量测元组) + GNN/JPDA/MHT备选
+  - 批量EKF状态更新 + 低维量测缓存
+  - 航迹起始 (位置命中累计+最小二乘初速) → M/N确认 → 滑行(coasting) → 删除
+  - 传感器属性汇总 (sensor_attrs: radar/eoir/esm/adi/tcas/adsb)
+  - 正式接口 `run_platform_fusion(onboard_meas, ownship_state, sim_config)` 不读取真值
+  - GUI适配 `run_platform_fusion_adapter.m` 发布 confirmed/coasting 航迹
+- `fusion/run_fusion.m` 已重构为4模块串行调度器 (272行)
+
+**Phase 3: 体系级融合 (T2TA)** ✅ Phase D 完成 (2026-07-17)
+- `fusion/run_system_fusion.m` (1490行, 11 persistent):
+  - Phase A: 地面雷达站级航迹跟踪 (CV预测→GNN关联→EKF更新→M/N管理, 按站物理隔离)
+  - Phase B: 五模块T2TF数据链融合 (打包→8s延迟队列→协方差重构→1500帧历史对齐→M/N=2/3序贯关联→属性旁路缝合)
+  - Phase C: 微观埋点与离线评估 (9字段微观日志+1Hz 3D空间快照+4维统计量)
+  - Phase C.2 OOSM运动学融合: ❌ 已回退 (12字段协议信息降维→协方差失真→公里级位置爆炸)
+  - Phase D: 物理隔离重构 (修复"上帝视角"漏洞: 接收端独立缓存rx_gr_tracks+盲推外推, 消除8~16s链路延迟)
+  - 当前架构: T2TA纯关联模式 — 6D Hungarian + M/N滑窗 + 属性旁路缝合, 不做运动学融合
+- 4个离线分析脚本: Ground_station_tracks_analyze / T2TA_tracks_analyze / T2TA_Correct_associationate_rate / analyze_algorithm_time
+- Phase D 冒烟测试 `tests/test_phaseD_smoke.m` 通过
+
+**Phase 4: 综合识别与威胁评估** ← 当前阶段 (接口完整, 核心逻辑待实现)
+- `fusion/run_identification.m` (135行): 4级识别优先级框架完整 (ADS-B>IFF>ESM>航迹推断), 当前仅按速度粗略分类
+- `fusion/run_threat_assessment.m` (160行): 三阶段评估框架+几何量计算完整 (距离/速度/高度/接近率/碰撞时间), 评分逻辑为占位
+
+**Phase 5: 预处理层补全** 🔲 待实现
+- `preprocessing/coordinate_transform.m` / `time_sync.m` / `data_format_unify.m` / `error_correction.m` 均为占位
+- `run_preprocessing.m` 当前仅做来源分流 (onboard_meas / ground_radar_meas)
+- 预处理层实际坐标转换已在各模块内分散实现, 此处指统一预处理流水线
 
 ---
 
+### 开发历史与关键里程碑
+
+**2026-06-17 — 信源性能参数对齐**
+- 依据《信源性能参数0611(外发版)》重写 `config/sensor_params.m`
+- 新增 `sensor_models/in_sensor_coverage.m` 统一处理角度覆盖
+- 新增 `scenarios/scenario_random_airspace.m` 作为默认场景
+
+**2026-06-29 — 场景v2需求确认**
+- 各类型高度/速度/RCS范围按v2表填入; 雷达距离分辨率50m, 俯仰精度3°
+
+**2026-07-01 — 架构澄清与联调基础设施**
+- 新增 `sensor_models/sensor_update_due.m`; 仿真步长下调至 0.02s
+- 场景种子复现修复; 新增样例数据+20目标交叉场景
+
+**2026-07-03~06 — 体系级融合 Phase A + Phase B**
+- Phase A: `ground_radar_to_ecef.m` + 地面雷达站级跟踪
+- Phase B: `run_system_fusion.m` 五模块T2TF (1006行), 严格遵守12字段降维+8s延迟约束
+
+**2026-07-07~08 — 体系级融合 Phase C**
+- 微观事件埋点+1Hz 3D空间快照+4维统计量; 3份评估数据文件
+
+**2026-07-14 — OOSM运动学融合回退 (Phase C.2)**
+- 12字段协议截断协方差→静态对角协方差盲目乐观→公里级位置爆炸
+- 当前架构锁定为纯T2TA模式 (不做运动学融合)
+
+**2026-07-16 — 雷达量测坐标与径向速度修正**
+- 新增 `ned_vector_to_ecef.m`; 雷达/地面雷达/TCAS径向速度统一在ECEF系投影
+- 验证: NED/ECEF位置闭环误差 1.93e-10 m; 径向速度误差 1.14e-13 m/s
+
+**2026-07-16 — 20目标冲突分簇MDA + 关联门限收紧**
+- 错误关联数 794→119, 错配率 20.92%→3.17%, 位置RMSE 251.35→191.02 m
+
+**2026-07-17 — ESM/ADI量测适配与航迹生命周期重构**
+- ESM: az_emitter仅方位1D进入融合; ADI: adi_pos经纬高→ENU相对位置
+- 航迹确认: 位置命中跨时刻累计+最小二乘初速, 确认最短时长2.0s
+- EOIR/ESM方位量测只能辅助更新, 不能单独维持航迹
+
+**2026-07-17 — 正式平台级融合接口 + GUI入口去重**
+- `fusion/run_platform_fusion.m`: 正式三输入单输出; 删除同名 `platform_fusion/run_fusion.m`
+- GUI恢复调用 `run_fusion(preprocessed, sim_config)` 正式总入口
+- 删除真值fallback航迹分支; GUI仅绘制confirmed/coasting航迹
+
+**2026-07-17 — 体系级融合 Phase D: 物理隔离重构**
+- 修复"上帝视角"漏洞: 新增rx_gr_tracks接收端缓存(第11 persistent)
+- 盲推外推: pos_ecef += vel_ecef * (current_time - 采样时间)
+- 冒烟测试通过: 物理隔离✅ / 盲推连续性(1197次校验, 最大残差1.14e-9m)✅
+
+**2026-07-19 — run_joint_online 快速预览模式 + 虚假航迹率独立绘图**
+
+---
+
+### 累积修复清单
+
+- **GUI与可视化修复**: 地面雷达站3D标记高度偏移 / 2D图例ishandle报错 / R2022a ItemHitFcn空对象 / 负高度航迹 / 坐标轴NaN防护 / 融合虚线大跨度断点
+- **仿真引擎修复**: pi变量遮蔽 / 错误诊断增强(catch+getReport) / 场景种子复现 / 低维量测缓存去重 / 航迹库状态契约保护
+- **融合算法修复**: coasting航迹纳入评估 / 虚假航迹10km一对一匹配 / 进度输出每5% / 暂停GIF导出
 ## 13. GUI 模块 (`simulation_gui.m`)
 
 ### 13.1 功能概述
@@ -722,3 +863,115 @@ draw_anim_frame(anim_data, frame_idx)
 
 > 完整甲方确认清单(项目优先级/输出接口/真相标注/性能目标/威胁规则/验收基线/安全级别/联络审批等)
 > 已移至 [`docs/client_confirmations.md`](docs/client_confirmations.md)，供项目启动与验收对接使用。
+
+## 16. 2026-07-16 雷达量测坐标与径向速度修正
+
+- 多功能雷达量测绘图不再把本机局部ENU偏移直接叠加到固定参考ENU；现按“本机局部NED → ECEF → 固定参考ENU”完整转换。
+- 雷达量测图改为等比例坐标轴，避免三维显示比例对量测散布方向造成额外视觉拉伸。
+- 新增 `ground_truth/coordinate/ned_vector_to_ecef.m`，轨迹生成的 `.vel_ecef` 现为真实ECEF速度，不再直接保存NED分量。
+- 机载雷达、地面雷达和TCAS的视线速度投影统一在ECEF坐标系计算，消除ECEF相对速度与NED视线向量混用。
+- 验证结果：NED/ECEF位置闭环误差 `1.93e-10 m`；无噪声雷达量测绘图回到真值点误差 `0 m`；径向速度误差 `1.14e-13 m/s`；20目标联合在线流程100帧冒烟测试通过。
+
+## 17. 2026-07-16 暂停联合在线动图导出
+
+- `run_joint_online` 暂停调用 `write_joint_track_gif`，默认运行及传入 `saveAnimationGif=true` 时均不再生成GIF，以缩短算法调试阶段的总运行时间。
+- 保留 `result.animationGifPath=''` 字段和 `write_joint_track_gif.m` 实现，后续算法稳定后可直接恢复调用。
+- 静态融合结果图、雷达量测图以及可选联合诊断图保持不变。
+
+## 18. 2026-07-16 20目标冲突分簇MDA
+
+- `run_joint_online` 的原生量测MDA不再按“全场航迹数大于8”直接退化为逐传感器Hungarian分配。
+- 门控后按共享候选量测建立航迹—量测冲突图，将全场问题拆成互不共享量测的独立簇；默认8条及以下的小簇执行完整联合MDA。
+- 大冲突簇使用联合量测元组的收益优先近似分配，保持同一量测只能分配一次，并继续使用跨传感器联合新息、属性和质量代价。
+- `run_joint_online` 默认每传感器保留2个候选、每航迹最多40个联合元组；可通过 `mdaExactClusterMaximumTarget`、`mdaMaxCandidatePerSensor`、`mdaMaxTuplePerTarget` 覆盖。
+- `init_track_master_online` 已显式传递上述三个分簇MDA参数及可选 `mdaTupleGateThreshold`，确保入口覆盖值实际进入关联核心。
+- 固定随机种子、12秒/600帧对比：错误关联数 `794 → 154`，已关联量测错配率 `20.92% → 4.04%`，位置RMSE `251.35 m → 171.14 m`；确认参数传递生效后的复测平均单帧 `0.1030 s`、P95 `0.1474 s`，整次运行 `66.2 s`（计时会随机器负载波动）。
+
+## 19. 2026-07-16 联合在线运行进度
+
+- `run_joint_online` 默认输出准备、真值生成、融合循环、后处理四个阶段状态；融合循环默认每5%输出帧数、仿真时间、实际耗时、预计剩余时间、航迹数、确认数及累计转换/关联量测数。
+- 新增运行参数 `showProgress`（默认 `true`）和 `progressIntervalPercent`（默认5，可设0.1~100）；低频输出避免逐帧打印拖慢运行。
+- 结果新增 `result.runElapsedSecond`，`JOINT_RUN_DONE` 同步输出整次运行耗时。
+
+## 20. 2026-07-16 关联门限收紧
+
+- `joint_fusion_options` 收紧原生量测关联：`gateThreshold 64→20`、联合元组门限显式设为50、`missPenalty 250→120`、缺失传感器代价设为10。
+- 新航迹/二次门限调整为 `16/64`，无标识航迹接纳带标识量测的最大距离由20km缩小至3km。
+- 雷达关联和更新的径向速度标准差下限均由300m/s恢复至10m/s；低维量测缓存年龄由2s缩短至1s。
+- 类型/敌我/RCS代价权重调整为 `2.0/2.0/0.5`，过程噪声位置/速度调整为 `[20,20,10] m`、`[6,6,4] m/s`，雷达/TCAS初始速度标准差调整为300m/s。
+- 固定随机种子、12秒/600帧复测：错误关联 `154→119`，已关联量测错配率 `4.04%→3.17%`，关联数 `3810→3749`，位置RMSE `171.14→191.02 m`；P95单帧 `0.1104 s`，整次运行 `49.5 s`。该配置优先减少可疑关联，接受少量漏关联增加。
+
+## 21. 2026-07-16 融合虚线大跨度显示修正
+
+- `build_online_plot_result` 新增 `fusedTrackId(target, frame)`，记录每个真值显示槽位逐帧实际对应的系统航迹号；该字段仅用于显示连续性判断，不反馈给关联算法。
+- `plot_main_style_results` 在系统航迹ID切换时插入断点，不再把逐帧真值重映射后的两条不同系统航迹强行连接成大跨度虚线。
+- 增加显示层相邻点跳变保护，默认 `maximumFusedPlotStepDistance = 2000 m`；超过该距离的相邻融合点断线，可由调用参数覆盖，设置为 `Inf` 可关闭。
+- 修正只作用于静态航迹图，原始 `fusedState`、位置误差、覆盖率、RMSE及关联统计保持不变。
+
+## 22. 2026-07-17 ESM/ADI量测适配与航迹生命周期重构
+
+- 量测适配器新增当前ESM实际输出 `az_emitter`，按一维方位角 `azimuth1d` 进入融合，不再要求不存在的俯仰角；ESM敌我编码统一映射到融合侧编码。
+- 量测适配器新增当前ADI/IFF实际输出 `adi_pos`，将绝对经纬高转换到固定参考ENU，再减去本机ENU位置，形成目标相对本机的 `position3d` 量测；经纬高协方差同步换算为ENU米制协方差。
+- `native_measurement_model` 与 `initialize_local_track_from_measurement` 新增 `position3d` 支持；IFF传感器协方差修正为配置标准差平方，不再误用本次随机噪声样本平方。
+- 航迹确认改为“跨时刻有位置能力量测命中”：雷达、TCAS、ADI/IFF、ADS-B可累计；EOIR/ESM方位量测只能辅助更新，不能累计命中、清零丢失计数或单独维持航迹。
+- 新航迹保存最近5个位置/时间历史点。雷达、TCAS等无完整速度量测的航迹在至少2个跨时刻位置点后用最小二乘估计初速，默认连续3次有效命中且速度已初始化后才确认；同一帧多传感器上报只计一次时间命中。
+- 新增可调参数 `confirmationKinematicHitCount=3`、`kinematicConfirmationMaximumGapSecond=1.5`、`maximumInitialSpeedMeterPerSecond=1500`、`initialVelocityBlend=0.7` 与 `positionInitialVelocitySigma=300`。
+- 定向验证：ESM/ADI/雷达合成量测转换结果为 `3/3`，无跳过；雷达第1次命中未确认、方位辅助量测后命中数仍为1、第3次位置命中后确认且估计速度为 `100 m/s`；TCAS在第2次命中估计速度 `92.89 m/s`、第3次命中以 `98.89 m/s` 确认。3.2秒20目标短场景中ADI/IFF转换/关联均为12条、ADS-B转换/关联均为36条，跳过0条，最终17条航迹中14条确认，位置RMSE为 `19.30 m`。
+
+## 23. 2026-07-17 正式平台级融合接口
+
+- `fusion/run_platform_fusion.m` 已按正式方案实现 `platform_tracks = run_platform_fusion(onboard_meas, ownship_state, sim_config)`，用持久在线会话调用 `platform_fusion/` 原生量测融合核心，彻底移除真值加80m噪声的占位航迹。
+- 接口边界只接收本机 `radar/eoir/esm/iff/adsb/tcas` 六类量测，主动排除 `ground_radar`；空量测帧仍执行预测和航迹滑行，不会提前清空已有航迹。
+- 平台航迹统一输出 `id/time/pos_ecef/vel_ecef/cov/status/source/sensor_attrs/target_id_true`；`sensor_attrs` 按航迹保存雷达、EOIR、ESM、ADI、TCAS、ADS-B已关联报告属性，状态支持 `tentative/confirmed/coasting`。
+- `platform_fusion/run_platform_fusion_adapter.m` 为GUI适配层：调用正式平台接口，只向GUI发布 `confirmed/coasting` 航迹，并由平台航迹属性生成识别输入后继续威胁评估。
+- MATLAB定向验证通过：存在 `ground_truth_ref` 且无量测时输出为空；误传地面雷达时输出为空；三帧雷达量测由航迹ID 1完成确认且不使用仿真真值ID 999，下一空量测帧输出 `coasting`；雷达RCS与ADS-B呼号均进入 `sensor_attrs`；GUI适配层同步输出1条航迹、识别和威胁结果。
+
+## 24. 2026-07-17 run_joint_online滑行航迹评估修复
+
+- 修复平台航迹新增 `coasting` 状态后，`build_online_plot_result` 仍只保留 `confirmed`，导致已关联到滑行航迹的量测因评估侧找不到航迹而被错误计为 `wrong association` 的问题。
+- 关联正确率现在使用全部活动航迹映射 `assignedTrackId`；状态误差和3D轨迹绘图使用 `confirmed + coasting` 已建立航迹，`tentative` 只参加关联诊断。
+- `finalize_track_master_online` 的位置/速度误差及覆盖率同步纳入 `coasting`，与GUI发布边界和平台航迹生命周期语义保持一致。
+- 20目标3.2秒/160帧定向验证：`fusion_metrics` 与 `fusion_plot` 的关联计数完全一致，均为正确249、错误1、漏关联917；历史中包含140个 `coasting` 样本，位置RMSE为 `19.30 m`，不再出现评估侧将滑行航迹批量误判为错误关联。
+
+## 26. 2026-07-17 run_joint_online虚假航迹指标
+
+- 虚假航迹定义为：当前帧中状态为 `confirmed/coasting` 的已建立航迹，无法在10 km评估门限内与任一真值目标完成一对一匹配。
+- `fusion_metrics` 与 `fusion_plot` 新增逐帧虚假航迹数、已建立航迹数、累计虚假航迹样本数、虚假航迹率、最终帧虚假航迹数及最大虚假航迹数。
+- 总关联柱状图新增 `False track`，逐帧关联图新增虚假航迹数量和比例曲线；`JOINT_RUN_DONE` 新增 `falseTracks` 与 `falseRate` 终端摘要。
+- MATLAB 定向验证通过：人为构造1条真航迹和1条距离真值25 km的滑行航迹，指标为虚假 `1/2`、虚假率 `50%`、最终/最大虚假数均为1；20目标3.2秒/160帧真实短场景中，已建立航迹样本154个、虚假航迹样本0个、最终/最大虚假数均为0，`fusion_metrics` 与 `fusion_plot` 完全一致。
+
+## 25. 2026-07-17 GUI融合入口去重与平台航迹真值标注
+
+- 删除同名的 `platform_fusion/run_fusion.m`，新增 `platform_fusion/run_platform_fusion_adapter.m`；`simulation_gui` 的入口校验和逐帧调用同步改名，工程中只保留 `fusion/run_fusion.m` 一个 `run_fusion`。
+- `fusion/run_platform_fusion.m` 输出新增 `target_id_true`。该字段在MDA/EKF及航迹管理全部完成后，使用诊断字段 `rawTruthId` 与 `assignedTrackId` 建立“系统航迹ID—真值目标ID”累计投票映射；未知值为0。
+- 真值投票状态与融合 `platform_session` 分离，不回写航迹库，也不参与下一帧代价矩阵、状态更新或航迹管理；空量测和`coasting`帧沿用已有评估映射。
+
+## 27. 2026-07-17 GUI恢复正式融合总入口
+
+- `simulation_gui.m` 的逐帧融合调用由 `run_platform_fusion_adapter(preprocessed, sim_config)` 恢复为正式总入口 `run_fusion(preprocessed, sim_config)`。
+- GUI启动时的入口路径校验同步指向 `fusion/run_fusion.m`；平台级、体系级、识别和威胁评估内部实现均未修改。
+
+## 28. 2026-07-19 移除真值后备融合航迹
+
+- 删除 `fusion/run_fusion.m` 在 `system_tracks` 为空时读取 `preprocessed.ground_truth_ref`、以真值位置加噪声和真值速度构造 `source='fallback'` 航迹的分支。
+- GUI 保持从 `results.fusion_tracks_history` 绘制紫色虚线；现在其中仅包含正常融合链输出。无可发布融合航迹时，`tracks`、`identity` 和 `threat` 均保持为空，不再将真值衍生结果显示为融合航迹。
+
+## 29. 2026-07-19 GUI仅绘制已确认融合航迹
+
+- `simulation_gui.m` 的 `build_fused_tracks_enu` 新增发布边界：仅将状态为 `confirmed` 或 `coasting` 的融合航迹加入紫色虚线绘图数据；`tentative` 航迹继续在融合器内部进行确认判定，但不再显示。
+
+## 30. 2026-07-19 run_joint_online 快速预览模式
+
+- `run_joint_online(struct('preview', true))` 新增快速预览模式，默认每10个源仿真帧保留1帧进入原有量测转换、MDA、EKF、航迹管理与威胁评估链；可通过 `previewFrameStride` 调整抽帧间隔。
+- 预览保留源帧的真实时刻、真值状态和量测生成帧号，并在结果中记录 `result.preview.sourceFrameIndices`；输出真值/历史同步抽帧，便于绘图和指标索引。该模式用于快速观察和调试，因时间分辨率降低，不能替代正式全帧结果作性能对比。
+- 入口新增数值运行方式：`run_joint_online(1)` 为正常全帧模式，`run_joint_online(0)` 为默认十倍抽帧预览模式；结构体调用可使用 `runMode=1/0`，且其优先级高于旧的 `preview` 开关。
+- 修复预览抽帧期间低维量测缓存去重：对缓存条目的 `sensorId/time` 先验证标量性，异常元数据条目不参与重复判定，避免 `&&/||` 接收向量操作数而中断仿真。
+- 修复在线量测融合航迹库的状态契约保护：每帧预测/关联前校验 `state` 为有限6维、`covariance` 为有限6×6；发现空状态或坏协方差航迹时输出带航迹ID的警告并移除，避免 `native_measurement_model` 因索引空状态而中断。
+- 修正空 `position` 的真实入口：量测模型中的 `position = state(1:3) - sensorPosition` 在 `sensorId` 为0/空/越界时同样会变空。现在线性化前校验每条原生量测的标量传感器ID、时刻、支持的量测类型及一致的有限 `z/R` 维度；非法量测不进入关联/缓存，且按源索引回填分配结果。
+- 航迹确认新增真实时间约束 `confirmationMinimumDurationSecond=2.0`：除连续3次位置命中和速度初始化外，从当前连续命中段首次命中起还必须经过至少2秒才可转为 `confirmed`；正常/预览模式使用相同物理时间标准，命中中断后重新计时。该参数仅推迟航迹发布，不改变量测关联门限。
+
+## 31. 2026-07-19 run_joint_online 虚假航迹率独立绘图
+
+- `plot_main_style_results` 的总关联柱状图仅保留正确关联、错误关联和漏关联，不再混入分母口径不同的虚假航迹率。
+- 逐帧关联统计图仅保留正确、错误、漏关联、已分配数量及累计正确率，不再叠加虚假航迹曲线。
+- 新增独立的 `fusion false track rate` 图：上半图显示逐帧虚假航迹数与已建立航迹数，下半图显示逐帧虚假航迹率，并在标题中标明累计“虚假航迹样本数 / 已建立航迹样本数”。

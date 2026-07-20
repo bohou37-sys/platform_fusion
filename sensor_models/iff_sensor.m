@@ -55,14 +55,18 @@ function sensor_meas = iff_sensor(ground_truth, ownship_state, iff_params, t, k)
         sigma_pos = 30; if isfield(iff_params, 'sigma_pos'); sigma_pos = iff_params.sigma_pos; end
         sigma_alt = 20; if isfield(iff_params, 'sigma_alt'); sigma_alt = iff_params.sigma_alt; end
 
-        lat_noise = sigma_pos / 111320 * randn();
-        lon_noise = sigma_pos / (111320 * cosd(target_pos_lla(1))) * randn();
+        sigma_lat_deg = sigma_pos / 111320;
+        sigma_lon_deg = sigma_pos / ...
+            (111320 * cosd(target_pos_lla(1)));
+        lat_noise = sigma_lat_deg * randn();
+        lon_noise = sigma_lon_deg * randn();
         lat_meas  = target_pos_lla(1) + lat_noise;
         lon_meas  = target_pos_lla(2) + lon_noise;
         alt_meas  = target_pos_lla(3) + sigma_alt * randn();
 
         meas_value = [lat_meas, lon_meas, alt_meas];
-        meas_cov   = diag([lat_noise^2 + eps, lon_noise^2 + eps, sigma_alt^2]);
+        % 协方差必须使用传感器标准差，而不是本次随机噪声样本的平方。
+        meas_cov   = diag([sigma_lat_deg^2, sigma_lon_deg^2, sigma_alt^2]);
 
         attrs = struct();
         attrs.target_state      = 1;        % 1=发现 (0不明/1发现/2消失/3暂消/4作废/5改批)

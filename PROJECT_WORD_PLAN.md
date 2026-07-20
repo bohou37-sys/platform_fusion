@@ -83,10 +83,8 @@ flowchart TB
 | `default_sim_config` | 生成默认仿真配置 |
 | `sensor_params` | 生成默认传感器参数，是传感器参数单一可信源 |
 | `scenario_random_airspace` | 默认随机空域场景生成函数 |
-| `scenario_crossing_groups20` | 生成20批双组垂直有界交叉调试场景，整体固定10敌/10我 |
 | `create_ownship` / `create_target` | 创建本机 / 目标实体结构体 |
 | `run_ground_truth` | 生成本机和目标真值轨迹 |
-| `generate_relative_trajectory` | 按相对本机的有界轨迹生成目标真值；仅20目标调试场景使用 |
 | `run_sensor_models` | 调度本机6类传感器模型 |
 | `run_ground_radar_models` | 调度地面雷达站模型 |
 | `sensor_update_due` | 按传感器数据率判断当前步是否更新 |
@@ -200,8 +198,8 @@ sequenceDiagram
 | 用途 | 是否可以使用真值 | 当前数据位置 | 说明 |
 |---|---:|---|---|
 | 传感器仿真 | 可以 | `run_sensor_models(ground_truth, ...)`、`run_ground_radar_models(ground_truth, ...)` | 传感器层用真值生成带噪量测，这是仿真器内部职责 |
-| 融合/识别/威胁算法正式输入 | 不应该 | 当前仍有 `sim_config.ground_truth_ref` 占位 | 正式算法不能用真值，否则误差评估失效 |
-| 调试占位 | 临时可以 | `sim_config.ground_truth_ref`、`preprocessed.ground_truth_ref` | 当前 `run_platform_fusion` 占位版本用真值加噪生成假航迹，后续必须移除 |
+| 融合/识别/威胁算法正式输入 | 不应该 | `ground_truth_ref` 仍可能随调试结构透传，但平台融合不读取 | 正式算法不能用真值，否则误差评估失效 |
+| 调试占位 | 临时可以 | `sim_config.ground_truth_ref`、`preprocessed.ground_truth_ref` | 仅保留兼容调试字段；`run_platform_fusion` 已移除真值加噪航迹分支 |
 | 误差分析/评估 | 应该使用 | `results.ground_truth`、`compute_fusion_metrics(ground_truth, ...)`、样例数据 `sample.ground_truth` | 仅供评估模块和下游开发者离线计算误差 |
 
 因此，真实坐标数据和目标类别会作为**评估真值**随仿真结果和样例数据分发，但不应作为融合、识别、威胁评估算法的业务输入。建议下游模块按以下方式使用：
@@ -297,8 +295,6 @@ sim_config.rng_seed        % 随机种子
 sim_config.ref_lla         % 参考点 [lat, lon, alt]
 sim_config.ground_radars   % 地面雷达站配置数组
 sim_config.scenario        % 随机场景配置
-sim_config.scenario.forward_offset_m     % 20目标场景相对本机前方有界区域中心距离，默认20km
-sim_config.scenario.bounded_amplitude_m  % 20目标场景横/纵向正弦摆幅，默认5km
 sim_config.ground_truth_ref % 占位调试用真值引用，正式算法不应依赖
 ```
 
@@ -330,23 +326,7 @@ ground_truth.target_info(i).type_code
 ground_truth.target_info(i).affiliation
 ground_truth.target_info(i).model_name
 ground_truth.target_info(i).rcs
-ground_truth.target_info(i).trajectory_mode % 'standard'标准轨迹 / 'relative_bounded'相对本机有界轨迹
 ```
-
-20目标专用输入字段 `targets(i).relative_path` 仅在 `scenario_crossing_groups20` 中存在：
-
-```matlab
-targets(i).relative_path.enabled                 % true时真值层启用相对有界轨迹
-targets(i).relative_path.direction               % 'eastbound'西向东 / 'southbound'北向南
-targets(i).relative_path.center_n_m              % 相对本机前向中心距离，m
-targets(i).relative_path.lane_offset_m           % 相对本机横向航路偏置，m
-targets(i).relative_path.longitudinal_offset_m   % 相对本机纵向航路偏置，m
-targets(i).relative_path.amplitude_m             % 半正弦摆幅，m
-targets(i).relative_path.cross_time_s            % 两组交叉时刻，s
-targets(i).relative_path.duration_s              % 专用轨迹总时长，s
-```
-
-`run_ground_truth` 发现该字段后调用 `generate_relative_trajectory`，否则仍调用普通 `generate_trajectory`；因此随机场景和手工配置的CV/CA/CT目标不受影响。
 
 ### 5.4 `preprocessed`
 
@@ -394,8 +374,8 @@ detections(d).attributes      % 传感器相关附加属性
 |---|---|---|---|---|---|---|
 | 多功能雷达 | `radar` | `range_az_el_rdot` | `[range, az, el, rdot]`，az/el为rad | `4x4` | `rcs_meas` | 主定位和测速 |
 | 光电告警 | `eoir` | `az_el` | `[az, el]`，rad | `2x2` | `target_type_hint` | 被动角度辅助 |
-| 雷达告警 | `esm` | `az_el_emitter` | `[az, el]`，rad | `2x2` | `emitter_type, freq, pri, pw` | 被动测向和辐射源识别 |
-| ADI/IFF字段 | `iff` | `range_az_identity` | `[range, az, identity_code]` | `3x3` | `reply_code, valid_reply` | 协同位置/应答信息 |
+| 雷达告警 | `esm` | `az_emitter` | `az` (标量, rad, **仅方位**) | `1x1` | `emitter_type, freq, pri, pw, affiliation, confidence` | 被动测向和辐射源识别 |
+| ADI/IFF字段 | `iff` | `adi_pos` | `[lat, lon, alt]` (deg, deg, m, **仅位置**) | `3x3` (换算为ENU米制) | `target_status` | 协同位置上报, 不上报敌我/类型/型号 |
 | ADS-B(in) | `adsb` | `pos_vel_alt` | `[lat, lon, alt, vn, ve, vd]` | `6x6` | `icao, callsign, type_code` | 协同目标精确位置 |
 | TCAS | `tcas` | `range_alt_bearing` | `[range, alt_diff, bearing]` | `3x3` | `threat_level` | 防撞相对位置 |
 | 地面雷达站 | `ground_radar` | `range_az_el_rdot` | `[range, az, el, rdot]`，rad | `4x4` | `rcs_meas, target_type_code` | 体系级外部数据链来源 |
@@ -504,6 +484,7 @@ platform_tracks = run_platform_fusion(onboard_meas, ownship_state, sim_config)
 | 输出字段 | 说明 |
 |---|---|
 | `platform_tracks(i).id` | 航迹ID |
+| `.target_id_true` | 仿真真值目标ID，仅由关联完成后的诊断映射回填，不参与融合决策；未知为0 |
 | `.time` | 航迹更新时间 |
 | `.pos_ecef/.vel_ecef` | ECEF状态 |
 | `.cov` | 6x6协方差 |
@@ -511,12 +492,12 @@ platform_tracks = run_platform_fusion(onboard_meas, ownship_state, sim_config)
 | `.source` | 来源标记 |
 | `.sensor_attrs` | ADS-B/ADI/ESM等属性汇总 |
 
-当前实现仍是占位：读取真值并叠加噪声，没有真正使用 `onboard_meas` 做关联、滤波和航迹管理。
+当前实现已接入 `platform_fusion/` 在线原生量测融合链：跨帧维护独立会话，六类机载传感器保留各自 `z/R` 维度执行 MDA 关联、批量 EKF 更新、低维量测缓存及航迹起始/确认/滑行/删除。接口会主动排除 `ground_radar`，且不读取 `ground_truth_ref`。`sensor_attrs` 保存雷达、EOIR、ESM、ADI、TCAS、ADS-B 的已关联报告属性。`target_id_true` 在融合完成后由 `rawTruthId → assignedTrackId` 累计投票得到，只用于仿真评估和显示。
 
 ### 7.6 `run_system_fusion`
 
 ```matlab
-system_tracks = run_system_fusion(platform_tracks, ground_radar_meas, sim_config)
+[system_tracks, raw_gr_tracks] = run_system_fusion(platform_tracks, ground_radar_meas, sim_config)
 ```
 
 | 输入 | 类型 | 说明 |
@@ -525,17 +506,23 @@ system_tracks = run_system_fusion(platform_tracks, ground_radar_meas, sim_config
 | `ground_radar_meas` | struct数组 | 地面雷达站量测，来自 `preprocessed.ground_radar_meas` |
 | `sim_config` | struct | 仿真配置，含地面雷达站位置和参数 |
 
-| 输出字段 | 说明 |
+| 输出 | 说明 |
 |---|---|
-| `system_tracks(i).id` | 体系航迹ID |
-| `.time` | 更新时间 |
-| `.pos_ecef/.vel_ecef` | ECEF状态 |
-| `.cov` | 协方差 |
+| `system_tracks(i).id` | 体系航迹ID (≥20000为盲区地面航迹) |
+| `.time` | 更新时间 (盲区航迹经盲推外推对齐当前时刻) |
+| `.pos_ecef/.vel_ecef` | ECEF状态 (盲区航迹经盲推外推补偿) |
+| `.cov` | 协方差 (盲区航迹透传报文重构协方差) |
 | `.status` | 航迹状态 |
 | `.source` | 例如 `onboard+GR1+GR2` |
-| `.contributing_sources` | 贡献来源 cell 数组 |
+| `.sensor_attrs` | 传感器属性汇总 (含地面雷达缝合的属性) |
+| `raw_gr_tracks` | 地面雷达确认航迹真值抓取 (仅供离线3D诊断, 严禁参与实时态势拼接) |
 
-当前实现仍是占位：`system_tracks = platform_tracks`，并根据有更新的地面雷达站补充来源标记；尚未真正执行地面雷达量测转航迹、T2TF、CI 或联合更新。
+当前实现 (Phase D, 1490行, 11 persistent): 完整的五模块T2TA数据链融合流水线:
+1. Phase A: 地面雷达站级航迹跟踪 (CV预测→GNN关联→EKF更新→M/N管理, 按站物理隔离)
+2. Phase B: 五模块数据链融合 (打包→8s延迟队列→协方差重构→1500帧历史对齐→M/N=2/3序贯关联→属性旁路缝合)
+3. Phase C: 微观埋点与离线评估 (9字段微观日志+1Hz 3D空间快照+4维统计量)
+4. Phase D: 物理隔离重构 (接收端独立缓存rx_gr_tracks+盲推外推消除8~16s链路延迟)
+当前架构为T2TA纯关联模式 (不做运动学融合, OOSM已于Phase C.2回退)。`system_tracks = [platform_tracks(属性富化), 盲区盲推航迹]`。
 
 ### 7.7 `run_identification`
 
@@ -643,11 +630,11 @@ threat(i).closing_rate
 | 本机传感器量测 | 已实现 | 6类机载传感器均输出统一 `sensor_meas` |
 | 地面雷达量测 | 已实现 | 多地面站 `ground_radar` 量测 |
 | 采样调度 | 已实现 | `sensor_update_due` + `sensor_meas.updated` |
-| 预处理 | 占位 | 当前分流，未真正插值/外推/坐标统一 |
-| 平台内融合 | 占位 | 当前依赖真值加噪声 |
-| 体系级融合 | 占位 | 当前透传平台航迹并标注地面雷达来源 |
-| 目标识别 | 占位 | 当前粗略按速度分类 |
-| 威胁评估 | 占位 | 已按顺序接收 `identity`，评分逻辑待实现 |
+| 预处理 | 占位 | 当前分流，未真正插值/外推/坐标统一；实际坐标转换在各模块内分散实现 |
+| 平台内融合 | 已实现 | `run_platform_fusion` 调用 `platform_fusion/` 在线原生量测关联(MDA分簇)、批量EKF和航迹管理，不依赖真值 |
+| 体系级融合 | 已实现 (Phase D) | `run_system_fusion` (1490行): 地面雷达跟踪+T2TA五模块数据链融合+物理隔离+盲推外推, T2TA纯关联模式 |
+| 目标识别 | 部分实现 | `run_identification` (135行): 4级识别优先级框架完整, 核心判决逻辑占位(按速度粗略分类) |
+| 威胁评估 | 部分实现 | `run_threat_assessment` (160行): 三阶段评估框架+几何量计算完整, 评分逻辑占位(全返回level=0) |
 
 ### 9.2 当前误差分析表从哪里来
 
@@ -664,23 +651,31 @@ results.fusion_metrics = compute_fusion_metrics(ground_truth, results.fusion_tra
 3. 计算 `norm(track.pos_ecef - ground_truth.target_traj(ti).pos_ecef(:, k)')`。
 4. 对每个目标累积误差求 RMSE，再对有效目标求平均得到全局 RMSE。
 
-由于当前还没有真实关联和融合算法，`run_platform_fusion.m` 仍是占位实现：它直接读取 `sim_config.ground_truth_ref`，给真值位置叠加约 80m 高斯噪声后构造 `platform_tracks`；`run_system_fusion.m` 又基本透传 `platform_tracks`。因此当前误差表只能解释为**占位航迹误差表 / 数据流连通性检查**，不能解释为“融合与关联算法性能”。
+`run_platform_fusion.m` 已不再读取真值，而是使用六类机载原生量测完成关联、滤波和航迹管理，因此平台航迹误差现在来自实际在线算法。`run_system_fusion.m` 仍基本透传平台航迹并追加地面雷达来源标记，所以当前误差表可用于评价**平台级融合链**，不能解释为完整的“平台航迹 + 地面雷达体系级融合”性能。
 
-真实融合算法完成后，误差表才应作为融合性能指标使用；届时还应补充关联准确率、漏检/误关联统计、航迹起始时延、断续航迹率等指标。
+除位置 RMSE 外，仍建议补充关联准确率、漏检/误关联统计、航迹起始时延、断续航迹率等指标；体系级算法实现后还需单独报告跨来源关联与融合收益。
 
-### 9.3 建议实现路线
+### 9.3 当前实现状态与剩余工作
 
 ```mermaid
 flowchart TD
-    A["阶段1：预处理补全<br/>时间同步、历史缓存、坐标转换、格式统一"]
-    B["阶段2：平台内融合<br/>量测-航迹关联、EKF/UKF/IMM、航迹管理"]
-    C["阶段3：地面雷达处理<br/>量测转航迹或联合更新"]
-    D["阶段4：体系级融合<br/>本机航迹 + 地面雷达 T2TF/CI/联合滤波"]
-    E["阶段5：目标识别<br/>ADS-B/ADI/ESM/航迹特征"]
-    F["阶段6：威胁评估<br/>属性、类型、距离、速度、航向、时间裕度"]
+    A["阶段1：预处理补全<br/>时间同步、历史缓存、坐标转换、格式统一<br/>🔲 待实现"]
+    B["阶段2：平台内融合<br/>量测-航迹关联、EKF、航迹管理<br/>✅ 已完成 (platform_fusion/)"]
+    C["阶段3：地面雷达处理<br/>量测转航迹、数据链模拟<br/>✅ 已完成 (Phase A+B)"]
+    D["阶段4：体系级融合<br/>T2TA关联 + 属性缝合<br/>✅ 已完成 (Phase D)"]
+    E["阶段5：目标识别<br/>ADS-B/ADI/ESM/航迹特征<br/>🔶 接口完整, 核心逻辑待实现"]
+    F["阶段6：威胁评估<br/>属性、类型、距离、速度、航向、时间裕度<br/>🔶 接口完整, 评分逻辑待实现"]
+    G["阶段7：运动学融合(可选)<br/>OOSM/T2TF运动学融合<br/>❌ 已评估并回退 (Phase C.2)"]
 
-    A --> B --> C --> D --> E --> F
+    B --> C --> D --> E --> F
+    A -.-> B
+    G -.-> D
 ```
+
+**当前剩余主要工作**:
+1. **预处理层补全** (Phase 5): 统一时间同步/坐标转换/格式统一流水线 (当前各模块内分散实现)
+2. **综合识别核心逻辑**: 在 `run_identification.m` 框架内实现ADS-B→IFF→ESM→航迹4级判决
+3. **威胁评估评分模型**: 在 `run_threat_assessment.m` 框架内实现三阶段评分+等级映射
 
 ### 9.4 文档精简建议
 
@@ -703,10 +698,10 @@ flowchart TD
 |---|---|
 | `docs/sample_data/sample_01_cross10.mat` / `.json` | 种子101，10批目标，15s，`dt=0.02s` |
 | `docs/sample_data/sample_02_cross10.mat` / `.json` | 种子202，10批目标，15s，`dt=0.02s` |
-| `docs/sample_data/sample_03_groups20_perpendicular.mat` / `.json` | 种子301，20批目标，A/B两组各10批；重新生成后为相对本机有界交叉布局 |
-| `docs/sample_data/sample_04_groups20_perpendicular.mat` / `.json` | 种子302，同上，随机高度/RCS不同，整体敌我数量保持10:10 |
+| `docs/sample_data/sample_03_groups20_perpendicular.mat` / `.json` | 种子301，20批目标，A/B两组各10批，两组航向近似垂直并在中段短暂交叉 |
+| `docs/sample_data/sample_04_groups20_perpendicular.mat` / `.json` | 种子302，同上，随机速度/高度/RCS和敌我属性不同 |
 
-20目标双组垂直交叉样例由 `scenarios/scenario_crossing_groups20.m` 生成。每组10批目标，A组相对本机大致西向东，B组大致北向南；`generate_relative_trajectory` 在每一个仿真步以本机当前位置为基准生成目标位置，因此本机持续前飞时目标不会落到本机后方。默认几何边界为前方约13.9--26.2km、最大水平距离约26.2km、最大方位偏角约18.2度，位于前向雷达方位扇区（±92度）和光电晴天31km作用距离内。两组类型合计比例按《仿真场景设置v2》折算为12民航、2战斗机、2直升机、2导弹、1运输机、1预警机；20批目标的阵营属性固定为10敌/10我。此处民航仅表示目标类型，保留其 ADS-B 等民航信源特性，不再强制使用阵营值3。最小接近距离使用 `sim_config.scenario.min_approach_distance`，默认20m；场景会解析检查跨组航迹对，默认布局理论最小水平间距约35.4m，若配置值提高则自动扩大航路间隔。这里保证的是距离/方位/俯仰的几何覆盖，不承诺每一帧都产生量测：雷达仍受RCS自适应距离和`pd`，光电仍受天气和`pd`影响。现有 `sample_03/04` 为修改前的快照；执行 `generate_sample_data()` 后会按此布局刷新。
+20目标双组垂直交叉样例由 `scenarios/scenario_crossing_groups20.m` 生成。每组10批目标，A组大致西向东，B组大致南向北；两组类型合计比例按《仿真场景设置v2》折算为 12民航、2战斗机、2直升机、2导弹、1运输机、1预警机。最小接近距离约束使用 `sim_config.scenario.min_approach_distance`，默认20m；样例中采用300m航路间隔，保证交叉但不重合。
 
 样例字段：
 

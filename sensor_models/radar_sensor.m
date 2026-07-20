@@ -87,12 +87,10 @@ function sensor_meas = radar_sensor(ground_truth, ownship_state, radar_params, t
         end
 
         % ===== 计算径向速度 =====
-        % 视线方向单位向量
-        los_unit = pos_ned / range_true;
-        % 目标相对速度 (NED, 简化)
+        % 目标相对速度和视线方向统一在ECEF坐标系中计算。
         rel_vel = target_vel_ecef - ownship_state.vel_ecef;
-        % 将相对速度投影到NED (简化处理)
-        range_rate_true = dot(rel_vel, los_unit);
+        los_unit_ecef = (target_pos_ecef - ownship_state.pos_ecef) / range_true;
+        range_rate_true = dot(rel_vel, los_unit_ecef);
 
         % ===== 添加测量噪声 =====
         sigma_r    = radar_params.sigma_range;

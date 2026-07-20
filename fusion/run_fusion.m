@@ -144,7 +144,7 @@ function [tracks, identity, threat] = run_fusion(preprocessed, sim_config)
 
     % --- 模块2: 体系级融合 ---
     % 将本机平台航迹与地面雷达站量测融合为系统级航迹
-    system_tracks = run_system_fusion(platform_tracks, ground_radar_meas, sim_config);
+    [system_tracks, raw_gr_tracks] = run_system_fusion(platform_tracks, ground_radar_meas, sim_config);
 
     % --- 模块3: 综合识别 ---
     % 利用全传感器属性对系统级航迹进行多层级目标识别
@@ -157,6 +157,89 @@ function [tracks, identity, threat] = run_fusion(preprocessed, sim_config)
     % --- 输出兼容: 将体系级航迹作为 tracks 输出 ---
     % tracks 字段向下兼容旧调用方 (GUI, evaluate 等)
     tracks = system_tracks;
+
+    % =====================================================================
+    % [Phase C] 1Hz 三维空间全息快照静默落盘
+    % =====================================================================
+    persistent t2tf_3d_spatial_log;
+    persistent is_spatial_init;
+    persistent next_snapshot_time;
+
+    if isfield(sim_config, 'reset_tracks') && sim_config.reset_tracks
+        t2tf_3d_spatial_log = struct('static', [], 'snapshots', {});
+        is_spatial_init = false;
+        next_snapshot_time = 0;
+    end
+
+    if isempty(next_snapshot_time)
+        next_snapshot_time = 0;
+    end
+
+    % 提取当前仿真时间
+    if isfield(ownship_state, 'time')
+        current_t = ownship_state.time;
+
+        % 严格通过时间锁进行 1Hz 降采样触发，规避浮点精度问题
+        if current_t >= (next_snapshot_time - sim_config.dt / 2)
+
+            % 1. 初始化静态场景参数 (仅存一次)
+            if isempty(is_spatial_init) || ~is_spatial_init
+                t2tf_3d_spatial_log(1).static.ref_lla = sim_config.ref_lla;
+                t2tf_3d_spatial_log(1).static.radars = [];
+                if isfield(sim_config, 'ground_radars') && ~isempty(sim_config.ground_radars)
+                    for r_idx = 1:length(sim_config.ground_radars)
+                        lla = sim_config.ground_radars(r_idx).pos_lla;
+                        t2tf_3d_spatial_log(1).static.radars(r_idx).id = sim_config.ground_radars(r_idx).id;
+                        t2tf_3d_spatial_log(1).static.radars(r_idx).pos_ecef = wgs84_to_ecef(lla(1), lla(2), lla(3));
+                    end
+                end
+                is_spatial_init = true;
+            end
+
+            % 2. 构建当前时刻动态快照
+            snapshot.time = current_t;
+            snapshot.ownship_pos_ecef = ownship_state.pos_ecef;
+
+            % 提取真实物理目标 3D 坐标
+            snapshot.true_targets = [];
+            if isfield(preprocessed, 'ground_truth_ref') && ~isempty(preprocessed.ground_truth_ref)
+                gt = preprocessed.ground_truth_ref;
+                step = ownship_state.step;
+                for t_idx = 1:gt.n_targets
+                    snapshot.true_targets(t_idx).id = gt.target_info(t_idx).id;
+                    snapshot.true_targets(t_idx).pos_ecef = gt.target_traj(t_idx).pos_ecef(:, step)';
+                end
+            end
+
+            % 提取机载平台航迹 3D 坐标
+            snapshot.platform_tracks = [];
+            if ~isempty(platform_tracks)
+                for p_idx = 1:length(platform_tracks)
+                    snapshot.platform_tracks(p_idx).id = platform_tracks(p_idx).id;
+                    snapshot.platform_tracks(p_idx).pos_ecef = platform_tracks(p_idx).pos_ecef;
+                end
+            end
+
+            % 提取地面雷达确认航迹 3D 坐标 (★ 绕过重影过滤，使用全量航迹)
+            snapshot.ground_tracks = [];
+            if exist('raw_gr_tracks', 'var') && ~isempty(raw_gr_tracks)
+                for gr_idx = 1:length(raw_gr_tracks)
+                    snapshot.ground_tracks(gr_idx).id = raw_gr_tracks(gr_idx).id;
+                    % raw_gr_tracks 内部 state 是列向量 [x;y;z;vx;vy;vz]
+                    snapshot.ground_tracks(gr_idx).pos_ecef = raw_gr_tracks(gr_idx).state(1:3)';
+                end
+            end
+
+            % 3. 追加保存并更新时间锁
+            t2tf_3d_spatial_log(1).snapshots(end+1) = snapshot;
+            next_snapshot_time = next_snapshot_time + 1.0;
+
+            if ~exist('results', 'dir')
+                mkdir('results');
+            end
+            save('results/t2tf_3d_spatial_log.mat', 't2tf_3d_spatial_log');
+        end
+    end
 
     % 若子模块均返回空 (真相数据不可用时的后备), 用之前的占位逻辑
     if isempty(tracks) && isfield(preprocessed, 'ground_truth_ref') && ...

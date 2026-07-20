@@ -1,0 +1,23 @@
+# MATLAB temporary files
+*.asv
+*.m~
+slprj/
+*.slxc
+
+# Generated output folders
+result/
+results/
+
+# Simulation outputs and saved GUI configs
+sim_results.*
+sim_config_*.mat
+sim_config_*.json
+preprocessing/sim_config_*.mat
+
+# Local Codex/agent state
+.codex/
+.agents/
+
+# Windows
+Thumbs.db
+desktop.ini
