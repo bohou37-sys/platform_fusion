@@ -108,7 +108,7 @@ simulation_gui
 
 在 GUI 的 **目标配置** 区选择场景类型后点击 **"生成场景"**：
 默认 **"随机场景"** 按《仿真场景设置》生成密集空域目标，**"批数"** 字段控制目标批数(50~100)；
-**"20目标交叉"** 固定生成两组各10批、近似垂直交叉行进的调试场景。
+**"20目标交叉"** 固定生成两组各10批、四横四竖棋盘式主航迹、90度有界交叉的调试场景；相邻主线间距约1km，第2、第4条横向主线各含一对高度相差约1km的副航迹。目标保持在本机前方，高度范围8~10km、敌我固定10:10。
 **"场景配置"** 按钮可调整随机场景各类型高度/速度/RCS 范围。
 
 ### 4. 命令行生成场景
@@ -116,7 +116,7 @@ simulation_gui
 ```matlab
 sim_config = default_sim_config();
 [ownship, targets, sensor_config] = scenario_random_airspace(sim_config);      % 默认随机场景
-[ownship, targets, sensor_config] = scenario_crossing_groups20(sim_config);    % 20目标双组垂直交叉场景
+[ownship, targets, sensor_config] = scenario_crossing_groups20(sim_config);    % 20目标四横四竖棋盘式交叉场景
 ground_truth = run_ground_truth(ownship, targets, sim_config);
 ```
 
@@ -198,7 +198,7 @@ sim_config.t_total = 300;    % 总仿真时间 (秒)
 
 - [x] 场景生成、真相轨迹、传感器模型、GUI 可视化主链路已打通
 - [x] 默认随机场景 `scenario_random_airspace` 已接入，可生成 50~100 批目标
-- [x] 20目标双组垂直交叉样例 `scenario_crossing_groups20` 已接入
+- [x] 20目标双组有界网格交叉样例 `scenario_crossing_groups20` 已接入
 - [x] **平台内在线原生量测融合** (`platform_fusion/`)：MDA分簇关联 + 批量EKF + 航迹管理
 - [x] **体系级融合** (`fusion/run_system_fusion.m`)：Phase D 完成 — 地面雷达跟踪 + T2TA五模块数据链融合 + 物理隔离 + 盲推外推 (1490行)
 - [x] 传感器量测新增 `sensor_meas.updated`，区分"未到采样时刻"和"采样但0检测"

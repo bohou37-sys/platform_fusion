@@ -66,6 +66,15 @@ function simulation_gui()
     app.sensor_range_handles_2d = struct();
     app.h_sensor_table = [];
     app.h_eval_fig = [];
+    app.h_progress = [];
+    app.h_progress_percent = [];
+    app.h_progress_dialog = [];
+    app.h_step_log = [];
+    app.h_show_ownship_track = [];
+    app.h_show_enemy_tracks = [];
+    app.h_show_friendly_tracks = [];
+    app.h_show_platform_tracks = [];
+    app.h_show_fused_tracks = [];
 
     % 传感器自定义参数 (可通过⚙按钮修改)
     app.sensor_custom_params = sensor_params();
@@ -92,19 +101,39 @@ function simulation_gui()
     main_grid.Padding = [10 10 10 10];
 
     % ===== 左侧控制面板 =====
+    % 左侧分为两个功能页签，避免固定高度滚动容器在 R2022 中裁剪底部控件。
     left_panel_outer = uipanel(main_grid, 'Title', '仿真控制', ...
         'FontSize', 12, 'FontWeight', 'bold', 'Tag', 'left_panel');
     left_panel_outer.Layout.Row = 1;
     left_panel_outer.Layout.Column = 1;
 
-    left_panel = uigridlayout(left_panel_outer, [8, 1]);
-    left_panel.RowHeight = {90, 250, '2x', 100, 70, 90, 120, 22};
-    left_panel.ColumnWidth = {'1x'};
-    left_panel.RowSpacing = 10;
-    left_panel.Padding = [12 12 12 12];
+    left_outer_grid = uigridlayout(left_panel_outer, [1, 1]);
+    left_outer_grid.RowHeight = {'1x'};
+    left_outer_grid.ColumnWidth = {'1x'};
+    left_outer_grid.Padding = [2 2 2 2];
+
+    left_tabs = uitabgroup(left_outer_grid, 'Tag', 'left_control_tabs');
+    left_tabs.Layout.Row = 1;
+    left_tabs.Layout.Column = 1;
+    scene_tab = uitab(left_tabs, 'Title', '场景配置', 'Tag', 'scene_config_tab');
+    runtime_tab = uitab(left_tabs, 'Title', '运行与回放', 'Tag', 'runtime_control_tab');
+
+    % 场景页只保留生成场景所需控件，目标配置始终取得剩余高度。
+    left_scene_grid = uigridlayout(scene_tab, [3, 1]);
+    left_scene_grid.RowHeight = {84, 238, '1x'};
+    left_scene_grid.ColumnWidth = {'1x'};
+    left_scene_grid.RowSpacing = 8;
+    left_scene_grid.Padding = [8 8 8 8];
+
+    % 运行页独立承载执行、回放和统计，避免被目标编辑区挤压。
+    left_runtime_grid = uigridlayout(runtime_tab, [5, 1]);
+    left_runtime_grid.RowHeight = {134, 64, 128, '1x', 46};
+    left_runtime_grid.ColumnWidth = {'1x'};
+    left_runtime_grid.RowSpacing = 8;
+    left_runtime_grid.Padding = [8 8 8 8];
 
     % ----- 仿真参数区域 -----
-    sim_panel = uipanel(left_panel, 'Title', '仿真参数', 'FontSize', 10, 'Scrollable', 'on');
+    sim_panel = uipanel(left_scene_grid, 'Title', '仿真参数', 'FontSize', 10, 'Scrollable', 'on');
     sim_panel.Layout.Row = 1;
     sim_grid = uigridlayout(sim_panel, [2, 6]);
     sim_grid.ColumnWidth = {70, 70, 70, 70, 50, 70};
@@ -141,7 +170,7 @@ function simulation_gui()
     app.h_scn_count.Layout.Row = 2; app.h_scn_count.Layout.Column = [5 6];
 
     % ----- 本机配置区域 -----
-    own_panel = uipanel(left_panel, 'Title', '本机配置', 'FontSize', 10, 'Scrollable', 'on');
+    own_panel = uipanel(left_scene_grid, 'Title', '本机配置', 'FontSize', 10, 'Scrollable', 'on');
     own_panel.Layout.Row = 2;
     own_grid = uigridlayout(own_panel, [5, 6]);
     own_grid.ColumnWidth = {60, 70, 60, 70, 60, 70};
@@ -227,7 +256,8 @@ function simulation_gui()
     gr_cfg_btn.Layout.Row = 3;
     gr_cfg_btn.Layout.Column = [1 6];
     % ----- 目标配置区域 -----
-    tgt_panel = uipanel(left_panel, 'Title', '目标配置', 'FontSize', 10, 'Scrollable', 'on');
+    tgt_panel = uipanel(left_scene_grid, 'Title', '目标配置', 'FontSize', 10, ...
+        'Scrollable', 'on', 'Tag', 'target_config_panel');
     tgt_panel.Layout.Row = 3;
     tgt_grid = uigridlayout(tgt_panel, [2, 2]);
     tgt_grid.RowHeight = {175, 155};
@@ -347,10 +377,10 @@ function simulation_gui()
     app.h_tgt_emitter = uicheckbox(flag_grid, 'Text', '辐射源', 'Value', false);
 
     % ----- 运行控制 -----
-    run_panel = uipanel(left_panel, 'Title', '运行控制', 'FontSize', 9, 'Scrollable', 'on');
-    run_panel.Layout.Row = 4;
-    run_grid = uigridlayout(run_panel, [2, 4]);
-    run_grid.RowHeight = {30, 30};
+    run_panel = uipanel(left_runtime_grid, 'Title', '运行控制', 'FontSize', 9, 'Scrollable', 'on');
+    run_panel.Layout.Row = 1;
+    run_grid = uigridlayout(run_panel, [3, 4]);
+    run_grid.RowHeight = {30, 26, 28};
     run_grid.ColumnWidth = {'1x', '1x', '1x', '1x'};
     run_grid.Padding = [8 8 12 10];
     run_grid.ColumnSpacing = 8;
@@ -358,21 +388,29 @@ function simulation_gui()
     app.h_run_btn = uibutton(run_grid, 'Text', '▶ 运行仿真', 'ButtonPushedFcn', @cb_run_simulation, ...
         'FontSize', 12, 'FontWeight', 'bold', 'BackgroundColor', [0.2, 0.7, 0.3], 'FontColor', 'white');
     app.h_run_btn.Layout.Row = 1; app.h_run_btn.Layout.Column = 1;
+    app.h_scene_only_btn = uibutton(run_grid, 'Text', '仅生成场景', ...
+        'ButtonPushedFcn', @cb_run_scene_only, 'Tooltip', ...
+        '生成真值和传感器量测后可视化，跳过融合、识别、威胁评估和精度统计', ...
+        'Tag', 'scene_only_btn');
+    app.h_scene_only_btn.Layout.Row = 1; app.h_scene_only_btn.Layout.Column = 2;
     app.h_stop_btn = uibutton(run_grid, 'Text', '■ 停止', 'ButtonPushedFcn', @cb_stop_simulation, ...
         'FontSize', 11, 'FontWeight', 'bold', 'BackgroundColor', [0.8, 0.2, 0.2], 'FontColor', 'white', 'Enable', 'off');
-    app.h_stop_btn.Layout.Row = 1; app.h_stop_btn.Layout.Column = 2;
+    app.h_stop_btn.Layout.Row = 1; app.h_stop_btn.Layout.Column = 3;
     app.h_clear_btn = uibutton(run_grid, 'Text', '清除图形', 'ButtonPushedFcn', @cb_clear_plot);
-    app.h_clear_btn.Layout.Row = 1; app.h_clear_btn.Layout.Column = 3;
+    app.h_clear_btn.Layout.Row = 1; app.h_clear_btn.Layout.Column = 4;
     app.h_export_btn = uibutton(run_grid, 'Text', '导出结果', 'ButtonPushedFcn', @cb_export_results);
-    app.h_export_btn.Layout.Row = 1; app.h_export_btn.Layout.Column = 4;
+    app.h_export_btn.Layout.Row = 2; app.h_export_btn.Layout.Column = 1;
     btn_save_cfg = uibutton(run_grid, 'Text', '💾 保存配置', 'ButtonPushedFcn', @cb_save_config, 'FontColor', [0.0, 0.3, 0.6]);
-    btn_save_cfg.Layout.Row = 2; btn_save_cfg.Layout.Column = 3;
+    btn_save_cfg.Layout.Row = 3; btn_save_cfg.Layout.Column = [1 2];
     btn_load_cfg = uibutton(run_grid, 'Text', '📂 加载配置', 'ButtonPushedFcn', @cb_load_config, 'FontColor', [0.0, 0.3, 0.6]);
-    btn_load_cfg.Layout.Row = 2; btn_load_cfg.Layout.Column = 4;
+    btn_load_cfg.Layout.Row = 3; btn_load_cfg.Layout.Column = [3 4];
+    app.h_step_log = uicheckbox(run_grid, 'Text', '逐步输出到命令行', 'Value', false, ...
+        'Tooltip', '每个仿真步输出检测数、模块输出和耗时；开启后会降低运行速度');
+    app.h_step_log.Layout.Row = 2; app.h_step_log.Layout.Column = [2 3];
 
     % ----- 回放控制 -----
-    pb_panel = uipanel(left_panel, 'Title', '回放控制', 'FontSize', 9, 'Scrollable', 'on');
-    pb_panel.Layout.Row = 5;
+    pb_panel = uipanel(left_runtime_grid, 'Title', '回放控制', 'FontSize', 9, 'Scrollable', 'on');
+    pb_panel.Layout.Row = 2;
     pb_grid = uigridlayout(pb_panel, [1, 7]);
     pb_grid.ColumnWidth = {32, 32, 40, 60, 50, 60, '1x'};
     pb_grid.RowHeight = {30};
@@ -389,13 +427,13 @@ function simulation_gui()
         'Value', 3, 'Enable', 'off');
     app.h_pb_slider = uislider(pb_grid, 'Limits', [1 100], 'Value', 1, 'Enable', 'off', 'ValueChangedFcn', @cb_playback_slider);
 
-    % ----- 传感器覆盖显示控制 -----
-    sensor_panel = uipanel(left_panel, 'Title', '传感器覆盖显示', 'FontSize', 9, 'Scrollable', 'on');
-    sensor_panel.Layout.Row = 6;
-    sensor_grid = uigridlayout(sensor_panel, [2, 3]);
-    sensor_grid.RowHeight = {26, 26};
+    % ----- 图层与传感器覆盖显示控制 -----
+    sensor_panel = uipanel(left_runtime_grid, 'Title', '图层与传感器显示', 'FontSize', 9, 'Scrollable', 'on');
+    sensor_panel.Layout.Row = 3;
+    sensor_grid = uigridlayout(sensor_panel, [4, 3]);
+    sensor_grid.RowHeight = {22, 22, 22, 22};
     sensor_grid.ColumnWidth = {'1x', '1x', '1x'};
-    sensor_grid.Padding = [8 8 12 10];
+    sensor_grid.Padding = [6 6 8 6];
     sensor_grid.ColumnSpacing = 8;
 
     app.h_show_radar_range = uicheckbox(sensor_grid, 'Text', '雷达', 'Value', false, 'ValueChangedFcn', @cb_toggle_sensor_range);
@@ -404,10 +442,35 @@ function simulation_gui()
     app.h_show_iff_range = uicheckbox(sensor_grid, 'Text', 'ADI', 'Value', false, 'ValueChangedFcn', @cb_toggle_sensor_range);
     app.h_show_adsb_range = uicheckbox(sensor_grid, 'Text', 'ADS-B', 'Value', false, 'ValueChangedFcn', @cb_toggle_sensor_range);
     app.h_show_tcas_range = uicheckbox(sensor_grid, 'Text', 'TCAS', 'Value', false, 'ValueChangedFcn', @cb_toggle_sensor_range);
+    app.h_show_ownship_track = uicheckbox(sensor_grid, 'Text', '本机', 'Value', true, ...
+        'ValueChangedFcn', @cb_toggle_track_visibility, ...
+        'Tooltip', '显示或隐藏蓝色本机真值航迹');
+    app.h_show_ownship_track.Layout.Row = 3;
+    app.h_show_ownship_track.Layout.Column = 1;
+    app.h_show_enemy_tracks = uicheckbox(sensor_grid, 'Text', '敌方目标', 'Value', true, ...
+        'ValueChangedFcn', @cb_toggle_track_visibility, ...
+        'Tooltip', '显示或隐藏红色敌方真值航迹');
+    app.h_show_enemy_tracks.Layout.Row = 3;
+    app.h_show_enemy_tracks.Layout.Column = 2;
+    app.h_show_friendly_tracks = uicheckbox(sensor_grid, 'Text', '我方目标', 'Value', true, ...
+        'ValueChangedFcn', @cb_toggle_track_visibility, ...
+        'Tooltip', '显示或隐藏绿色我方真值航迹');
+    app.h_show_friendly_tracks.Layout.Row = 3;
+    app.h_show_friendly_tracks.Layout.Column = 3;
+    app.h_show_platform_tracks = uicheckbox(sensor_grid, 'Text', '平台融合', 'Value', true, ...
+        'ValueChangedFcn', @cb_toggle_track_visibility, ...
+        'Tooltip', '显示或隐藏橙色点划线的平台级融合航迹');
+    app.h_show_platform_tracks.Layout.Row = 4;
+    app.h_show_platform_tracks.Layout.Column = 1;
+    app.h_show_fused_tracks = uicheckbox(sensor_grid, 'Text', '体系融合', 'Value', true, ...
+        'ValueChangedFcn', @cb_toggle_track_visibility, ...
+        'Tooltip', '显示或隐藏紫色虚线的体系级融合航迹');
+    app.h_show_fused_tracks.Layout.Row = 4;
+    app.h_show_fused_tracks.Layout.Column = [2 3];
 
     % ----- 传感器统计 -----
-    sensor_stat_panel = uipanel(left_panel, 'Title', '传感器统计', 'FontSize', 9, 'Scrollable', 'on');
-    sensor_stat_panel.Layout.Row = 7;
+    sensor_stat_panel = uipanel(left_runtime_grid, 'Title', '传感器统计', 'FontSize', 9, 'Scrollable', 'on');
+    sensor_stat_panel.Layout.Row = 4;
     sensor_stat_grid = uigridlayout(sensor_stat_panel, [1, 1]);
     sensor_stat_grid.RowHeight = {'1x'};
     sensor_stat_grid.ColumnWidth = {'1x'};
@@ -421,9 +484,18 @@ function simulation_gui()
 
     app = update_sensor_stats_table(app, [], []);
 
-    % 进度条
-    app.h_progress = uilabel(left_panel, 'Text', '就绪', 'FontSize', 9, 'FontColor', [0, 0.3, 0.6]);
-    app.h_progress.Layout.Row = 8;
+    % 运行状态；运行时显示可取消的 uiprogressdlg 进度条。
+    progress_grid = uigridlayout(left_runtime_grid, [1, 2]);
+    progress_grid.Layout.Row = 5;
+    progress_grid.RowHeight = {'1x'};
+    progress_grid.ColumnWidth = {'1x', 52};
+    progress_grid.Padding = [2 2 2 2];
+    app.h_progress = uilabel(progress_grid, 'Text', '就绪', 'FontSize', 9, ...
+        'FontColor', [0, 0.3, 0.6]);
+    app.h_progress.Layout.Row = 1; app.h_progress.Layout.Column = 1;
+    app.h_progress_percent = uilabel(progress_grid, 'Text', '0%', 'FontSize', 9, ...
+        'HorizontalAlignment', 'right', 'FontColor', [0, 0.3, 0.6]);
+    app.h_progress_percent.Layout.Row = 1; app.h_progress_percent.Layout.Column = 2;
     % ===== 右侧可视化区域 (上: 3D, 下: 2D俯视) =====
     right_grid = uigridlayout(main_grid, [2, 1]);
     right_grid.Layout.Row = 1;
@@ -488,6 +560,7 @@ function simulation_gui()
 
     % 显示窗口
     set(fig, 'Visible', 'on');
+    drawnow;
 
     fprintf('[GUI] 空域仿真GUI已启动.\n');
 
@@ -497,66 +570,22 @@ function simulation_gui()
 
     function cb_close(~, ~) %#ok<DEFNU>
         % 关闭窗口
-        cb_playback_stop_timer();
-        selection = questdlg('确认退出仿真?', '确认', '是', '否', '否');
-        if strcmp(selection, '是')
-            delete(fig);
-        end
-    end
-
-    function cb_resize(~, ~) %#ok<DEFNU>
-        % 窗口大小变化时重新布局三大面板
-        if ~isvalid(fig)
+        if ~gui_is_alive()
             return;
         end
-        fig_pos = get(fig, 'Position');  % [x, y, w, h]
-        fig_w = fig_pos(3);
-        fig_h = fig_pos(4);
-
-        margin = 10;
-        left_w = 450;  % 左侧面板固定宽度
-        left_inner_h = 840; % 左侧面板内部设计高度
-
-        % 左侧外层面板: 固定宽度, 高度=窗口高度-2*margin
-        lp = findobj(fig, 'Tag', 'left_panel');
-        if ~isempty(lp)
-            lp_h = fig_h - 2*margin;
-            if lp_h < 400, lp_h = 400; end
-            set(lp, 'Position', [margin, margin, left_w, lp_h]);
-
-            % 内部面板: 固定高度, 锚定到外层面板顶部
-            lp_inner = findobj(lp, 'Tag', 'left_inner');
-            if ~isempty(lp_inner)
-                % 外层面板内部可用高度 (扣除标题栏约22px)
-                outer_inner_h = lp_h - 22;
-                inner_y = max(0, outer_inner_h - left_inner_h);
-                set(lp_inner, 'Position', [0, inner_y, left_w - 2, left_inner_h]);
-            end
+        app_close = get(fig, 'UserData');
+        if isfield(app_close, 'sim_running') && app_close.sim_running
+            prompt = '仿真正在运行，确认停止并退出?';
+        else
+            prompt = '确认退出仿真?';
         end
-
-        % 右侧区域起始位置和尺寸
-        right_x = left_w + 2*margin;
-        right_w = fig_w - right_x - margin;
-        if right_w < 200, right_w = 200; end
-
-        % 右侧可用高度
-        right_h = fig_h - 2*margin;
-        if right_h < 200, right_h = 200; end
-
-        % 上下各占一半 (中间留5px间距)
-        gap = 5;
-        half_h = floor((right_h - gap) / 2);
-
-        % 3D面板 (上半)
-        p3d = findobj(fig, 'Tag', 'panel_3d');
-        if ~isempty(p3d)
-            set(p3d, 'Position', [right_x, margin + half_h + gap, right_w, half_h]);
-        end
-
-        % 2D面板 (下半)
-        p2d = findobj(fig, 'Tag', 'panel_2d');
-        if ~isempty(p2d)
-            set(p2d, 'Position', [right_x, margin, right_w, half_h]);
+        selection = questdlg(prompt, '确认', '是', '否', '否');
+        if strcmp(selection, '是')
+            app_close.sim_running = false;
+            set(fig, 'UserData', app_close);
+            close_run_progress_dialog(app_close);
+            cb_playback_stop_timer();
+            delete(fig);
         end
     end
 
@@ -708,6 +737,15 @@ function simulation_gui()
 
         % 以本机当前经纬度作为分布中心
         sim_cfg_temp = default_sim_config();
+        configured_total_s = str2double(get(app.h_sim_time, 'Value'));
+        configured_dt_s = str2double(get(app.h_sim_dt, 'Value'));
+        if isfinite(configured_total_s) && configured_total_s > 0
+            sim_cfg_temp.t_total = configured_total_s;
+        end
+        if isfinite(configured_dt_s) && configured_dt_s > 0
+            sim_cfg_temp.dt = configured_dt_s;
+        end
+        sim_cfg_temp.n_steps = round(sim_cfg_temp.t_total / sim_cfg_temp.dt);
         own_lat = str2double(get(app.h_own_lat, 'Value'));
         own_lon = str2double(get(app.h_own_lon, 'Value'));
         if ~isnan(own_lat) && ~isnan(own_lon)
@@ -730,10 +768,8 @@ function simulation_gui()
         switch scenario_type
             case 'groups20_perpendicular'
                 opts.cross_time_s = sim_cfg_temp.t_total * 0.5;
-                opts.lane_spacing_m = 300;
-                opts.longitudinal_spacing_m = 250;
                 [ownship_s, targets_s, ~] = scenario_crossing_groups20(sim_cfg_temp, opts);
-                scenario_msg = '20目标双组垂直交叉场景';
+                scenario_msg = '20目标双组网格交叉场景';
             otherwise
                 [ownship_s, targets_s, ~] = scenario_random_airspace(sim_cfg_temp, opts);
                 scenario_msg = '随机密集空域场景';
@@ -848,12 +884,17 @@ function simulation_gui()
         end
     end
 
-    function cb_run_simulation(~, ~)
+    function cb_run_scene_only(~, ~)
+        cb_run_simulation([], [], true);
+    end
+
+    function cb_run_simulation(~, ~, varargin)
         % 运行仿真
         app = get(fig, 'UserData');
         if app.sim_running
             return;
         end
+        scene_only = ~isempty(varargin) && logical(varargin{1});
 
         % 读取日志级别 (1=关闭, 2=错误, 3=警告, 4=信息, 5=调试)
         log_level = get(app.h_log_level, 'Value');
@@ -863,7 +904,13 @@ function simulation_gui()
     dt_val  = str2double(get(app.h_sim_dt, 'Value'));
     seed    = str2double(get(app.h_rng_seed, 'Value'));
 
-        log_msg(log_level, 4, sprintf('[INFO] 开始仿真配置: t=%.1fs, dt=%.2fs, seed=%d', t_total, dt_val, seed));
+        if scene_only
+            run_mode_text = '仅生成场景';
+        else
+            run_mode_text = '完整融合链';
+        end
+        log_msg(log_level, 4, sprintf('[INFO] 开始仿真配置: t=%.1fs, dt=%.2fs, seed=%d, 模式=%s', ...
+            t_total, dt_val, seed, run_mode_text));
 
         if isnan(t_total) || isnan(dt_val) || isnan(seed)
             errordlg('仿真参数输入无效!', '参数错误');
@@ -941,13 +988,20 @@ function simulation_gui()
         % 设置运行状态
         app.sim_running = true;
         set(app.h_run_btn, 'Enable', 'off');
+        set(app.h_scene_only_btn, 'Enable', 'off');
         set(app.h_stop_btn, 'Enable', 'on');
+        app = open_run_progress_dialog(app);
         set(fig, 'UserData', app);
+        run_timer = tic;
+        window_closed = false;
 
         try
             % ===== 1. 生成真相轨迹 =====
-            set(app.h_progress, 'Text', '[第1层] 生成真相轨迹...');
-            drawnow;
+            if ~set_run_progress(app, 0, ...
+                    sprintf('[第1层] 生成真相轨迹: %d目标, %d步', ...
+                    numel(app.targets), sim_config.n_steps))
+                return;
+            end
             ground_truth = run_ground_truth(ownship, app.targets, sim_config);
             sim_config.ground_truth_ref = ground_truth;
 
@@ -957,17 +1011,31 @@ function simulation_gui()
             results.sensor_meas_history = cell(n_steps, 1);
             results.ground_radar_meas_history = cell(n_steps, 1);
             results.fusion_tracks_history = cell(n_steps, 1);
+            results.platform_tracks_history = cell(n_steps, 1);
             results.fusion_identity_history = cell(n_steps, 1);
             results.fusion_threat_history = cell(n_steps, 1);
+            results.fusion_diagnostics_history = cell(n_steps, 1);
+            if scene_only
+                results.run_mode = 'scene_only';
+            else
+                results.run_mode = 'full_pipeline';
+            end
+            results.fusion_skipped = scene_only;
 
             % 首次运行体系级融合时重置 persistent 状态
-            sim_config.reset_tracks = true;
+            if ~scene_only
+                sim_config.reset_tracks = true;
+            end
 
             for k = 1:n_steps
-                % 检查停止
+                % 检查停止或窗口关闭。drawnow 在上一轮进度更新中处理按钮和关闭事件。
+                if ~gui_is_alive()
+                    window_closed = true;
+                    break;
+                end
                 app = get(fig, 'UserData');
                 if ~app.sim_running
-                    set(app.h_progress, 'Text', '仿真已停止.');
+                    set_run_progress(app, (k - 1) / n_steps, '仿真已停止，正在汇总已完成步骤...');
                     break;
                 end
 
@@ -996,40 +1064,70 @@ function simulation_gui()
                 end
                 results.sensor_meas_history{k} = all_sensor_meas;
 
-                % 第3层 数据预处理
-                preprocessed = run_preprocessing(all_sensor_meas, ownship_state, sim_config);
-                % 第4层 正式融合总调度
-                [tracks, identity, threat] = ...
-                    run_fusion(preprocessed, sim_config);
-                sim_config.reset_tracks = false;  % 仅首步重置, 后续保持状态
-                results.fusion_tracks_history{k} = tracks;
-                results.fusion_identity_history{k} = identity;
-                results.fusion_threat_history{k} = threat;
+                n_det = sensor_detection_count(all_sensor_meas);
+                if scene_only
+                    progress_text = sprintf([ ...
+                        '场景步骤 %d/%d (%.1f%%), t=%.2fs, 检测=%d, ' ...
+                        '已跳过融合/识别/威胁评估, 已用=%.1fs'], ...
+                        k, n_steps, 100 * k / n_steps, t, n_det, toc(run_timer));
+                else
+                    % 第3层 数据预处理和第4层完整融合链
+                    preprocessed = run_preprocessing(all_sensor_meas, ownship_state, sim_config);
+                    [tracks, identity, threat, diagnostics] = run_fusion(preprocessed, sim_config);
+                    sim_config.reset_tracks = false;  % 仅首步重置, 后续保持状态
+                    results.fusion_tracks_history{k} = tracks;
+                    results.platform_tracks_history{k} = diagnostics.platform_tracks;
+                    results.fusion_identity_history{k} = identity;
+                    results.fusion_threat_history{k} = threat;
+                    results.fusion_diagnostics_history{k} = diagnostics;
 
-                % 进度更新 (每10%更新一次)
-                if mod(k, max(1, round(n_steps/20))) == 0
-                    pct = k / n_steps * 100;
-                    n_det = 0;
-                    if ~isempty(all_sensor_meas)
-                        for ss = 1:length(all_sensor_meas)
-                            n_det = n_det + all_sensor_meas(ss).n_detections;
-                        end
-                    end
-                    set(app.h_progress, 'Text', ...
-                        sprintf('仿真进度: %.0f%% (t=%.1fs, 检测数=%d)', pct, t, n_det));
-                    drawnow;
+                    platform_ms = diagnostics.timing.platform_s * 1000;
+                    system_ms = diagnostics.timing.system_s * 1000;
+                    identification_ms = diagnostics.timing.identification_s * 1000;
+                    threat_ms = diagnostics.timing.threat_s * 1000;
+                    step_ms = diagnostics.timing.total_s * 1000;
+                    progress_text = sprintf([ ...
+                        '步骤 %d/%d (%.1f%%), t=%.2fs, 检测=%d, 平台=%d, 体系=%d, ' ...
+                        '识别=%d, 威胁=%d, 耗时[平=%.1f,系=%.1f,识=%.1f,威=%.1f,总=%.1f]ms, 已用=%.1fs'], ...
+                        k, n_steps, 100 * k / n_steps, t, n_det, ...
+                        numel(diagnostics.platform_tracks), numel(tracks), ...
+                        numel(identity), numel(threat), platform_ms, system_ms, ...
+                        identification_ms, threat_ms, step_ms, toc(run_timer));
+                end
+                if step_log_enabled(app)
+                    fprintf('[仿真步骤] %s\n', progress_text);
+                end
+                if ~set_run_progress(app, k / n_steps, progress_text)
+                    window_closed = true;
+                    break;
                 end
             end
+
+            if window_closed || ~gui_is_alive()
+                return;
+            end
+            app = get(fig, 'UserData');
+            close_run_progress_dialog(app);
 
             % 保存结果
             results.ground_truth = ground_truth;
             results.sim_config   = sim_config;
             results.ownship      = ownship;  % 保存本机信息 (包含传感器列表)
-            results.fusion_metrics = compute_fusion_metrics(ground_truth, results.fusion_tracks_history, sim_config);
+            if scene_only
+                results.fusion_metrics = [];
+                results.pipeline_metrics = [];
+            else
+                results.fusion_metrics = compute_fusion_metrics(ground_truth, results.fusion_tracks_history, sim_config);
+                results.pipeline_metrics = compute_pipeline_metrics(ground_truth, results);
+            end
             app.results = results;
+            set(fig, 'UserData', app);
 
             % 显示融合评估窗口
-            app = show_fusion_evaluation(app, results);
+            if ~scene_only
+                app = show_fusion_evaluation(app, results);
+            end
+            set(fig, 'UserData', app);
 
             % 统计传感器检测总数
             total_detections = 0;
@@ -1042,14 +1140,18 @@ function simulation_gui()
             end
 
             % ===== 3. 初始化动画 =====
-            set(app.h_progress, 'Text', ...
-                sprintf('初始化轨迹动画... (传感器总检测数: %d)', total_detections));
-            drawnow;
+            if ~set_run_progress(app, 1, ...
+                    sprintf('初始化轨迹动画... (传感器总检测数: %d)', total_detections))
+                return;
+            end
             app.anim_data = animate_trajectories(app.h_axes3d, app.h_axes2d, ...
                 ground_truth, sim_config);
 
             % 初始化融合航迹显示
             app.anim_data = init_fused_tracks_visuals(app.anim_data, app.results, sim_config);
+            % 图层回调使用专用appdata读取动画句柄，避免回放或其他回调覆盖
+            % figure.UserData 后使显隐控制失效。
+            setappdata(fig, 'track_anim_data', app.anim_data);
 
             % 设置滑块范围
             set(app.h_pb_slider, 'Limits', [1, app.anim_data.n_steps], ...
@@ -1070,10 +1172,20 @@ function simulation_gui()
             set(app.h_pb_speed,  'Enable', 'on');
             set(app.h_pb_skip,   'Enable', 'on');
             set(app.h_pb_slider, 'Enable', 'on');
+            % 轨迹图层开关通过 figure.UserData 读取动画句柄；必须在动画
+            % 初始化后立即回写，避免回调继续拿到仿真前的空 anim_data。
+            set(fig, 'UserData', app);
 
-            set(app.h_progress, 'Text', ...
-                sprintf('仿真完成! %.0fs, %d步, %d目标, 传感器检测数=%d | 可用回放控制重播', ...
-                t_total, n_steps, ground_truth.n_targets, total_detections));
+            if scene_only
+                set_run_progress(app, 1, sprintf([ ...
+                    '场景生成完成! %.0fs, %d步, %d目标, 传感器检测数=%d | ' ...
+                    '未执行融合、识别、威胁评估 | 可用回放控制重播'], ...
+                    t_total, n_steps, ground_truth.n_targets, total_detections));
+            else
+                set_run_progress(app, 1, ...
+                    sprintf('仿真完成! %.0fs, %d步, %d目标, 传感器检测数=%d | 可用回放控制重播', ...
+                    t_total, n_steps, ground_truth.n_targets, total_detections));
+            end
 
         catch me
             % 构建包含完整调用栈的详细错误信息
@@ -1084,18 +1196,121 @@ function simulation_gui()
             full_msg = sprintf('仿真错误: %s%s', me.message, stack_info);
             % 打印完整错误报告到命令行，便于调试
             fprintf('[仿真错误] %s\n', me.getReport('extended', 'hyperlinks', 'off'));
-            errordlg(full_msg, '运行错误');
-            set(app.h_progress, 'Text', sprintf('错误: %s', me.message));
+            if gui_is_alive()
+                app = get(fig, 'UserData');
+                close_run_progress_dialog(app);
+                errordlg(full_msg, '运行错误');
+                set_run_progress(app, 0, sprintf('错误: %s', me.message));
+            end
         end
 
         % 恢复按钮状态
+        if ~gui_is_alive()
+            return;
+        end
+        app = get(fig, 'UserData');
         app.sim_running = false;
+        close_run_progress_dialog(app);
         set(app.h_run_btn, 'Enable', 'on');
+        set(app.h_scene_only_btn, 'Enable', 'on');
         set(app.h_stop_btn, 'Enable', 'off');
         set(fig, 'UserData', app);
     end
 
+    function alive = gui_is_alive()
+        alive = ~isempty(fig) && isvalid(fig);
+    end
+
+    function app_data = open_run_progress_dialog(app_data)
+        if ~gui_is_alive()
+            return;
+        end
+        try
+            app_data.h_progress_dialog = uiprogressdlg(fig, ...
+                'Title', '仿真运行中', ...
+                'Message', '正在准备仿真...', ...
+                'Value', 0, ...
+                'Cancelable', 'on');
+        catch
+            app_data.h_progress_dialog = [];
+        end
+    end
+
+    function close_run_progress_dialog(app_data)
+        if ~isfield(app_data, 'h_progress_dialog') || ...
+                isempty(app_data.h_progress_dialog)
+            return;
+        end
+        try
+            if isvalid(app_data.h_progress_dialog)
+                delete(app_data.h_progress_dialog);
+            end
+        catch
+        end
+    end
+
+    function alive = set_run_progress(app_data, fraction, status_text)
+        % 进度更新是运行循环唯一的 UI 写入口；窗口关闭后立即返回 false。
+        alive = gui_is_alive();
+        if ~alive
+            return;
+        end
+        fraction = max(0, min(1, fraction));
+        try
+            if isfield(app_data, 'h_progress') && ...
+                    ~isempty(app_data.h_progress) && isvalid(app_data.h_progress)
+                set(app_data.h_progress, 'Text', status_text);
+            end
+            if isfield(app_data, 'h_progress_percent') && ...
+                    ~isempty(app_data.h_progress_percent) && ...
+                    isvalid(app_data.h_progress_percent)
+                set(app_data.h_progress_percent, 'Text', sprintf('%.1f%%', 100 * fraction));
+            end
+            if isfield(app_data, 'h_progress_dialog') && ...
+                    ~isempty(app_data.h_progress_dialog) && ...
+                    isvalid(app_data.h_progress_dialog)
+                if app_data.h_progress_dialog.CancelRequested
+                    app_data.sim_running = false;
+                    set(fig, 'UserData', app_data);
+                    app_data.h_progress_dialog.Message = '正在停止并汇总已完成步骤...';
+                else
+                    app_data.h_progress_dialog.Value = fraction;
+                    app_data.h_progress_dialog.Message = status_text;
+                end
+            end
+            drawnow limitrate;
+        catch
+            alive = false;
+            return;
+        end
+        alive = gui_is_alive();
+    end
+
+    function count = sensor_detection_count(sensor_meas)
+        count = 0;
+        if isempty(sensor_meas)
+            return;
+        end
+        for sensor_index = 1:numel(sensor_meas)
+            if isfield(sensor_meas(sensor_index), 'n_detections') && ...
+                    isfinite(sensor_meas(sensor_index).n_detections)
+                count = count + sensor_meas(sensor_index).n_detections;
+            end
+        end
+    end
+
+    function enabled = step_log_enabled(app_data)
+        enabled = false;
+        if isfield(app_data, 'h_step_log') && ...
+                ~isempty(app_data.h_step_log) && isvalid(app_data.h_step_log)
+            enabled = get(app_data.h_step_log, 'Value');
+        end
+    end
+
     function cb_stop_simulation(~, ~)
+        if ~gui_is_alive()
+            return;
+        end
         app = get(fig, 'UserData');
         app.sim_running = false;
         % 停止回放timer
@@ -1223,6 +1438,9 @@ function simulation_gui()
             cfg.targets(ti).has_iff     = t.has_iff;
             cfg.targets(ti).has_adsb    = t.has_adsb;
             cfg.targets(ti).is_emitter  = t.is_emitter;
+            if isfield(t, 'relative_path') && isstruct(t.relative_path)
+                cfg.targets(ti).relative_path = t.relative_path;
+            end
         end
 
         % 选择导出格式
@@ -1342,6 +1560,9 @@ function simulation_gui()
                 end
                 tgt = create_target(ct.id, ct.type_code, ct.affiliation, ...
                     ct.pos_lla, ct.vel_ned, ct.rcs, ct.motion_model, [], opts);
+                if isfield(ct, 'relative_path') && isstruct(ct.relative_path)
+                    tgt.relative_path = ct.relative_path;
+                end
                 if isempty(app.targets)
                     app.targets = tgt;
                 else
@@ -1542,6 +1763,40 @@ function simulation_gui()
         % 更新传感器覆盖显示
         update_sensor_ranges(app, own_pos_enu, sensor_config, selected_sensors);
     end
+
+    function cb_toggle_track_visibility(~, ~)
+        % 图例点击在 R2022 UIAxes 下不稳定，轨迹显隐由明确的图层复选框控制。
+        if ~gui_is_alive()
+            return;
+        end
+        app = get(fig, 'UserData');
+        anim_data = [];
+        if isappdata(fig, 'track_anim_data')
+            anim_data = getappdata(fig, 'track_anim_data');
+        elseif isfield(app, 'anim_data')
+            anim_data = app.anim_data;
+        end
+        if isempty(anim_data)
+            return;
+        end
+        layer_visibility = struct( ...
+            'ownship', ui_checkbox_value(app, 'h_show_ownship_track', true), ...
+            'enemy', ui_checkbox_value(app, 'h_show_enemy_tracks', true), ...
+            'friendly', ui_checkbox_value(app, 'h_show_friendly_tracks', true), ...
+            'platform', ui_checkbox_value(app, 'h_show_platform_tracks', true), ...
+            'system', ui_checkbox_value(app, 'h_show_fused_tracks', true));
+        set_track_layer_visibility(anim_data, layer_visibility);
+        drawnow limitrate;
+    end
+
+    function value = ui_checkbox_value(app_data, field_name, default_value)
+        value = default_value;
+        if isfield(app_data, field_name) && ~isempty(app_data.(field_name)) && ...
+                isvalid(app_data.(field_name))
+            value = get(app_data.(field_name), 'Value');
+        end
+    end
+
     % =====================================================================
     % 传感器参数配置弹窗
     % =====================================================================
@@ -2018,29 +2273,89 @@ function simulation_gui()
         n_fused = length(fused_ids);
         anim_data.fused_ids = fused_ids;
         anim_data.fused_enu = fused_enu;
+        anim_data.fused_enu_2d = fused_enu;
+        if isfield(anim_data, 'two_d_local_view') && anim_data.two_d_local_view
+            for ii = 1:n_fused
+                anim_data.fused_enu_2d{ii} = fused_enu{ii} - anim_data.own_enu;
+            end
+        end
         anim_data.h_fused_line3d = cell(n_fused, 1);
         anim_data.h_fused_head3d = cell(n_fused, 1);
         anim_data.h_fused_line2d = cell(n_fused, 1);
         anim_data.h_fused_head2d = cell(n_fused, 1);
+        anim_data.h_fused_legend3d = plot3(anim_data.ax3d, NaN, NaN, NaN, '--', ...
+            'Color', [0.7, 0.0, 0.8], 'LineWidth', 1.8, ...
+            'DisplayName', '体系融合航迹');
+        anim_data.h_fused_legend2d = plot(anim_data.ax2d, NaN, NaN, '--', ...
+            'Color', [0.7, 0.0, 0.8], 'LineWidth', 1.6, ...
+            'DisplayName', '体系融合航迹');
 
         for ii = 1:n_fused
-            track_label = sprintf('融合T%d', fused_ids(ii));
             anim_data.h_fused_line3d{ii} = plot3(anim_data.ax3d, NaN, NaN, NaN, '--', ...
-                'Color', [0.7, 0.0, 0.8], 'LineWidth', 1.8, 'DisplayName', track_label);
+                'Color', [0.7, 0.0, 0.8], 'LineWidth', 1.8, 'HandleVisibility', 'off');
             anim_data.h_fused_head3d{ii} = plot3(anim_data.ax3d, NaN, NaN, NaN, 's', ...
                 'MarkerSize', 7, 'MarkerFaceColor', [0.7, 0.0, 0.8], ...
                 'MarkerEdgeColor', 'w', 'LineWidth', 1.2, 'HandleVisibility', 'off');
 
             anim_data.h_fused_line2d{ii} = plot(anim_data.ax2d, NaN, NaN, '--', ...
-                'Color', [0.7, 0.0, 0.8], 'LineWidth', 1.6, 'DisplayName', track_label);
+                'Color', [0.7, 0.0, 0.8], 'LineWidth', 1.6, 'HandleVisibility', 'off');
             anim_data.h_fused_head2d{ii} = plot(anim_data.ax2d, NaN, NaN, 's', ...
                 'MarkerSize', 6, 'MarkerFaceColor', [0.7, 0.0, 0.8], ...
                 'MarkerEdgeColor', 'w', 'LineWidth', 1.2, 'HandleVisibility', 'off');
         end
+        % 平台融合已写入 platform_tracks_history；此前仅绘制体系级层，
+        % 会导致平台融合的实际输出在GUI中不可见。
+        anim_data = init_platform_tracks_visuals(anim_data, results, sim_config);
+        refresh_track_legends(anim_data);
+    end
+
+    function anim_data = init_platform_tracks_visuals(anim_data, results, sim_config)
+        % 初始化平台级融合航迹：橙色点划线，与紫色体系级航迹区分。
+        if isempty(results) || ~isfield(results, 'platform_tracks_history') || ...
+                isempty(results.platform_tracks_history)
+            return;
+        end
+        [platform_ids, platform_enu] = build_platform_tracks_enu(results, sim_config);
+        if isempty(platform_ids)
+            return;
+        end
+
+        n_platform = length(platform_ids);
+        platform_color = [0.95, 0.45, 0.05];
+        anim_data.platform_ids = platform_ids;
+        anim_data.platform_enu = platform_enu;
+        anim_data.platform_enu_2d = platform_enu;
+        if isfield(anim_data, 'two_d_local_view') && anim_data.two_d_local_view
+            for ii = 1:n_platform
+                anim_data.platform_enu_2d{ii} = platform_enu{ii} - anim_data.own_enu;
+            end
+        end
+        anim_data.h_platform_line3d = cell(n_platform, 1);
+        anim_data.h_platform_head3d = cell(n_platform, 1);
+        anim_data.h_platform_line2d = cell(n_platform, 1);
+        anim_data.h_platform_head2d = cell(n_platform, 1);
+        anim_data.h_platform_legend3d = plot3(anim_data.ax3d, NaN, NaN, NaN, '-.', ...
+            'Color', platform_color, 'LineWidth', 1.6, 'DisplayName', '平台融合航迹');
+        anim_data.h_platform_legend2d = plot(anim_data.ax2d, NaN, NaN, '-.', ...
+            'Color', platform_color, 'LineWidth', 1.5, 'DisplayName', '平台融合航迹');
+
+        for ii = 1:n_platform
+            anim_data.h_platform_line3d{ii} = plot3(anim_data.ax3d, NaN, NaN, NaN, '-.', ...
+                'Color', platform_color, 'LineWidth', 1.6, 'HandleVisibility', 'off');
+            anim_data.h_platform_head3d{ii} = plot3(anim_data.ax3d, NaN, NaN, NaN, 'd', ...
+                'MarkerSize', 6, 'MarkerFaceColor', platform_color, ...
+                'MarkerEdgeColor', 'w', 'LineWidth', 1.0, 'HandleVisibility', 'off');
+            anim_data.h_platform_line2d{ii} = plot(anim_data.ax2d, NaN, NaN, '-.', ...
+                'Color', platform_color, 'LineWidth', 1.5, 'HandleVisibility', 'off');
+            anim_data.h_platform_head2d{ii} = plot(anim_data.ax2d, NaN, NaN, 'd', ...
+                'MarkerSize', 5, 'MarkerFaceColor', platform_color, ...
+                'MarkerEdgeColor', 'w', 'LineWidth', 1.0, 'HandleVisibility', 'off');
+        end
     end
 
     function update_fused_tracks_visuals(anim_data, frame_idx)
-        % 更新融合航迹显示
+        % 保持既有函数名，回放时同时更新平台级与体系级航迹。
+        update_platform_tracks_visuals(anim_data, frame_idx);
         if isempty(anim_data) || ~isfield(anim_data, 'fused_enu')
             return;
         end
@@ -2056,13 +2371,41 @@ function simulation_gui()
             set(anim_data.h_fused_head3d{ii}, ...
                 'XData', enu(1, frame_idx), 'YData', enu(2, frame_idx), 'ZData', enu(3, frame_idx));
             set(anim_data.h_fused_line2d{ii}, ...
-                'XData', enu(1, idx), 'YData', enu(2, idx));
+                'XData', anim_data.fused_enu_2d{ii}(1, idx), ...
+                'YData', anim_data.fused_enu_2d{ii}(2, idx));
             set(anim_data.h_fused_head2d{ii}, ...
-                'XData', enu(1, frame_idx), 'YData', enu(2, frame_idx));
+                'XData', anim_data.fused_enu_2d{ii}(1, frame_idx), ...
+                'YData', anim_data.fused_enu_2d{ii}(2, frame_idx));
             % 头部marker跟随主线的Visible状态
             vis = anim_data.h_fused_line2d{ii}.Visible;
             anim_data.h_fused_head2d{ii}.Visible = vis;
             anim_data.h_fused_head3d{ii}.Visible = anim_data.h_fused_line3d{ii}.Visible;
+        end
+    end
+
+    function update_platform_tracks_visuals(anim_data, frame_idx)
+        if isempty(anim_data) || ~isfield(anim_data, 'platform_enu')
+            return;
+        end
+        idx = 1:frame_idx;
+        for ii = 1:length(anim_data.platform_enu)
+            enu = anim_data.platform_enu{ii};
+            if isempty(enu)
+                continue;
+            end
+            set(anim_data.h_platform_line3d{ii}, ...
+                'XData', enu(1, idx), 'YData', enu(2, idx), 'ZData', enu(3, idx));
+            set(anim_data.h_platform_head3d{ii}, ...
+                'XData', enu(1, frame_idx), 'YData', enu(2, frame_idx), 'ZData', enu(3, frame_idx));
+            set(anim_data.h_platform_line2d{ii}, ...
+                'XData', anim_data.platform_enu_2d{ii}(1, idx), ...
+                'YData', anim_data.platform_enu_2d{ii}(2, idx));
+            set(anim_data.h_platform_head2d{ii}, ...
+                'XData', anim_data.platform_enu_2d{ii}(1, frame_idx), ...
+                'YData', anim_data.platform_enu_2d{ii}(2, frame_idx));
+            vis = anim_data.h_platform_line2d{ii}.Visible;
+            anim_data.h_platform_head2d{ii}.Visible = vis;
+            anim_data.h_platform_head3d{ii}.Visible = anim_data.h_platform_line3d{ii}.Visible;
         end
     end
 
@@ -2115,6 +2458,48 @@ function simulation_gui()
         end
     end
 
+    function [platform_ids, platform_enu] = build_platform_tracks_enu(results, sim_config)
+        platform_ids = [];
+        platform_enu = {};
+        if isempty(results) || ~isfield(results, 'platform_tracks_history')
+            return;
+        end
+
+        n_steps = length(results.platform_tracks_history);
+        if n_steps == 0
+            return;
+        end
+        all_ids = [];
+        for k = 1:n_steps
+            tracks = published_fusion_tracks(results.platform_tracks_history{k});
+            if ~isempty(tracks)
+                all_ids = [all_ids, [tracks.id]]; %#ok<AGROW>
+            end
+        end
+        platform_ids = unique(all_ids);
+        if isempty(platform_ids)
+            return;
+        end
+
+        ref_lla = sim_config.ref_lla;
+        ref_ecef = wgs84_to_ecef(ref_lla(1), ref_lla(2), ref_lla(3));
+        platform_enu = cell(length(platform_ids), 1);
+        for ii = 1:length(platform_ids)
+            platform_enu{ii} = NaN(3, n_steps);
+        end
+        for k = 1:n_steps
+            tracks = published_fusion_tracks(results.platform_tracks_history{k});
+            for ii = 1:length(tracks)
+                track_index = find(platform_ids == tracks(ii).id, 1);
+                if isempty(track_index)
+                    continue;
+                end
+                pos_ned = ecef_to_ned(tracks(ii).pos_ecef, ref_ecef, ref_lla);
+                platform_enu{track_index}(:, k) = [pos_ned(2); pos_ned(1); -pos_ned(3)];
+            end
+        end
+    end
+
     function tracks = published_fusion_tracks(tracks)
         % GUI仅显示已建立航迹，未确认航迹仍在融合内部保留以等待确认。
         if isempty(tracks) || ~isfield(tracks, 'status')
@@ -2127,43 +2512,165 @@ function simulation_gui()
     end
 
     function app_data = show_fusion_evaluation(app_data, results)
-        if isempty(results) || ~isfield(results, 'fusion_metrics')
+        if isempty(results) || ~isfield(results, 'pipeline_metrics')
             return;
         end
         if isfield(app_data, 'h_eval_fig') && ~isempty(app_data.h_eval_fig) && isvalid(app_data.h_eval_fig)
             close(app_data.h_eval_fig);
         end
 
-        eval_fig = uifigure('Name', '占位航迹误差评估', 'Position', [200, 200, 420, 360]);
+        eval_fig = uifigure('Name', '融合与评估结果', 'Position', [100, 90, 700, 510]);
         eval_grid = uigridlayout(eval_fig, [2, 1]);
-        eval_grid.RowHeight = {40, '1x'};
+        eval_grid.RowHeight = {46, '1x'};
         eval_grid.ColumnWidth = {'1x'};
         eval_grid.Padding = [10 10 10 10];
 
-        overall_rmse = results.fusion_metrics.overall_rmse_m;
-        if isnan(overall_rmse)
-            summary_text = '占位航迹误差: 暂无RMSE';
-        else
-            summary_text = sprintf('占位航迹误差: 全局RMSE = %.1f m', overall_rmse);
-        end
-        uilabel(eval_grid, 'Text', summary_text, 'FontWeight', 'bold');
+        metrics = results.pipeline_metrics;
+        summary_text = sprintf(['平台RMSE: %s m | 体系RMSE: %s m | ' ...
+            '识别联合准确率: %s | 威胁输出: %d | 总耗时均值: %s ms'], ...
+            metric_text(metrics.platform_fusion.position_rmse_m, '%.1f'), ...
+            metric_text(metrics.system_fusion.position_rmse_m, '%.1f'), ...
+            metric_text(metrics.identification.joint_accuracy_pct, '%.1f%%'), ...
+            metrics.threat.evaluated_samples, ...
+            metric_text(metrics.timing.total_s.mean_ms, '%.1f'));
+        summary_label = uilabel(eval_grid, 'Text', summary_text, 'FontWeight', 'bold');
+        summary_label.Layout.Row = 1;
+        summary_label.Layout.Column = 1;
 
-        table = uitable(eval_grid, 'RowName', {});
-        table.ColumnName = {'航迹ID', 'RMSE(m)'};
-        table.Layout.Row = 2;
-        table.Layout.Column = 1;
+        tabs = uitabgroup(eval_grid);
+        tabs.Layout.Row = 2;
+        tabs.Layout.Column = 1;
 
-        per_track = results.fusion_metrics.per_track;
-        if ~isempty(per_track)
-            table_data = cell(length(per_track), 2);
-            for ii = 1:length(per_track)
-                table_data{ii, 1} = per_track(ii).id;
-                table_data{ii, 2} = per_track(ii).rmse_m;
-            end
-            table.Data = table_data;
-        end
+        add_stage_tab(tabs, '平台内航迹融合', track_metric_rows( ...
+            metrics.platform_fusion, metrics.timing.platform_s));
+        add_stage_tab(tabs, '体系级融合', track_metric_rows( ...
+            metrics.system_fusion, metrics.timing.system_s));
+        add_stage_tab(tabs, '综合识别', identification_metric_rows( ...
+            metrics.identification, metrics.timing.identification_s));
+        add_stage_tab(tabs, '威胁评估', threat_metric_rows( ...
+            metrics.threat, metrics.timing.threat_s));
 
         app_data.h_eval_fig = eval_fig;
+    end
+
+    function add_stage_tab(tab_group, title_text, rows)
+        tab = uitab(tab_group, 'Title', title_text);
+        grid = uigridlayout(tab, [1, 1]);
+        grid.Padding = [10 10 10 10];
+        table = uitable(grid, 'Data', rows, 'RowName', {}, ...
+            'ColumnName', {'指标', '结果'}, 'ColumnWidth', {260, '1x'});
+        table.Layout.Row = 1;
+        table.Layout.Column = 1;
+    end
+
+    function rows = track_metric_rows(stage, timing)
+        rows = { ...
+            '真值目标数', stage.truth_targets; ...
+            '已覆盖目标数', stage.targets_seen; ...
+            '目标覆盖率', metric_text(stage.coverage_pct, '%.1f%%'); ...
+            '输出航迹样本数', stage.track_samples; ...
+            '有效匹配率', metric_text(stage.match_rate_pct, '%.1f%%'); ...
+            '位置RMSE (m)', metric_text(stage.position_rmse_m, '%.2f'); ...
+            '速度RMSE (m/s)', metric_text(stage.velocity_rmse_ms, '%.2f'); ...
+            '平均活跃航迹数', metric_text(stage.mean_active_tracks, '%.2f'); ...
+            '最大活跃航迹数', metric_text(stage.max_active_tracks, '%.0f'); ...
+            '调用次数', timing.calls; ...
+            '平均耗时 (ms)', metric_text(timing.mean_ms, '%.2f'); ...
+            'P95耗时 (ms)', metric_text(timing.p95_ms, '%.2f'); ...
+            '最大耗时 (ms)', metric_text(timing.max_ms, '%.2f')};
+    end
+
+    function rows = identification_metric_rows(stage, timing)
+        rows = { ...
+            '已评估航迹样本数', stage.evaluated_samples; ...
+            '类型识别准确率', metric_text(stage.type_accuracy_pct, '%.1f%%'); ...
+            '敌我识别准确率', metric_text(stage.affil_accuracy_pct, '%.1f%%'); ...
+            '类型和敌我联合准确率', metric_text(stage.joint_accuracy_pct, '%.1f%%'); ...
+            '平均识别置信度', metric_text(stage.mean_confidence, '%.3f'); ...
+            '调用次数', timing.calls; ...
+            '平均耗时 (ms)', metric_text(timing.mean_ms, '%.2f'); ...
+            'P95耗时 (ms)', metric_text(timing.p95_ms, '%.2f'); ...
+            '最大耗时 (ms)', metric_text(timing.max_ms, '%.2f')};
+    end
+
+    function rows = threat_metric_rows(stage, timing)
+        rows = { ...
+            '已评估航迹样本数', stage.evaluated_samples; ...
+            '平均威胁评分', metric_text(stage.mean_score, '%.3f'); ...
+            '最高威胁评分', metric_text(stage.max_score, '%.3f'); ...
+            '无威胁数量', stage.level_counts(1); ...
+            '低威胁数量', stage.level_counts(2); ...
+            '中威胁数量', stage.level_counts(3); ...
+            '高威胁数量', stage.level_counts(4); ...
+            '极高威胁数量', stage.level_counts(5); ...
+            '调用次数', timing.calls; ...
+            '平均耗时 (ms)', metric_text(timing.mean_ms, '%.2f'); ...
+            'P95耗时 (ms)', metric_text(timing.p95_ms, '%.2f'); ...
+            '最大耗时 (ms)', metric_text(timing.max_ms, '%.2f')};
+    end
+
+    function text_value = metric_text(value, format_spec)
+        if isempty(value) || ~isnumeric(value) || ~isscalar(value) || ~isfinite(value)
+            text_value = '暂无数据';
+        else
+            text_value = sprintf(format_spec, value);
+        end
+    end
+
+    function refresh_track_legends(anim_data)
+        % R2022 在 AutoUpdate='off' 后不会把后来创建的融合项加入
+        % legend('show')，故只传入固定的聚合句柄，不依赖自动收集。
+        refresh_one_track_legend(anim_data.ax3d, anim_data, '3d');
+        refresh_one_track_legend(anim_data.ax2d, anim_data, '2d');
+    end
+
+    function refresh_one_track_legend(ax, anim_data, view_name)
+        handles = gobjects(0);
+        labels = {};
+        if strcmp(view_name, '3d')
+            own_field = 'h_own_line3d';
+            truth_field = 'h_truth_legend3d';
+            platform_field = 'h_platform_legend3d';
+            fused_field = 'h_fused_legend3d';
+        else
+            own_field = 'h_own_line2d';
+            truth_field = 'h_truth_legend2d';
+            platform_field = 'h_platform_legend2d';
+            fused_field = 'h_fused_legend2d';
+        end
+        [handles, labels] = append_legend_handle(handles, labels, anim_data, own_field, '本机');
+        [handles, labels] = append_legend_handle(handles, labels, anim_data, truth_field, '敌方目标', 1);
+        [handles, labels] = append_legend_handle(handles, labels, anim_data, truth_field, '我方目标', 2);
+        [handles, labels] = append_legend_handle(handles, labels, anim_data, platform_field, '平台融合航迹');
+        [handles, labels] = append_legend_handle(handles, labels, anim_data, fused_field, '体系融合航迹');
+        if isempty(handles)
+            return;
+        end
+        try
+            lg = legend(ax, handles, labels, 'Location', 'northeast', 'FontSize', 8);
+            if ~isempty(lg) && isvalid(lg) && isprop(lg, 'AutoUpdate')
+                lg.AutoUpdate = 'off';
+            end
+        catch
+        end
+    end
+
+    function [handles, labels] = append_legend_handle(handles, labels, anim_data, field_name, label, index)
+        if nargin < 6
+            index = 1;
+        end
+        if ~isfield(anim_data, field_name)
+            return;
+        end
+        h = anim_data.(field_name);
+        if numel(h) < index
+            return;
+        end
+        h = h(index);
+        if isgraphics(h)
+            handles(end + 1) = h; %#ok<AGROW>
+            labels{end + 1} = label; %#ok<AGROW>
+        end
     end
 
     function update_sensor_ranges(app_data, own_pos_enu, sensor_config, selected_sensors)
@@ -2182,6 +2689,17 @@ function simulation_gui()
         checkbox_handles = [app_data.h_show_radar_range, app_data.h_show_eoir_range, ...
                            app_data.h_show_esm_range, app_data.h_show_iff_range, ...
                            app_data.h_show_adsb_range, app_data.h_show_tcas_range];
+
+        % 20目标交叉场景的2D图是相对本机的局部网格视图，传感器量程圈
+        % 属于全局坐标，不能混绘；仅清理旧圈，避免错误图例或坐标污染。
+        if isfield(app_data, 'anim_data') && ~isempty(app_data.anim_data) && ...
+                isfield(app_data.anim_data, 'two_d_local_view') && ...
+                app_data.anim_data.two_d_local_view
+            for idx = 1:length(sensor_types)
+                app_data = clear_sensor_coverage(app_data, sensor_types{idx});
+            end
+            return;
+        end
 
         % 获取figure句柄 (timer回调时gcbf可能为空)
         fig_tmp = [];
@@ -2470,6 +2988,9 @@ function simulation_gui()
             fprintf(fid, '      "omega": %.4f,\n', t.omega);
             fprintf(fid, '      "has_iff": %s,\n', lower(mat2str(t.has_iff)));
             fprintf(fid, '      "has_adsb": %s,\n', lower(mat2str(t.has_adsb)));
+            if isfield(t, 'relative_path') && isstruct(t.relative_path)
+                fprintf(fid, '      "relative_path": %s,\n', jsonencode(t.relative_path));
+            end
             fprintf(fid, '      "is_emitter": %s\n', lower(mat2str(t.is_emitter)));
             if ti < cfg.n_targets
                 fprintf(fid, '    },\n');
@@ -2492,87 +3013,18 @@ function simulation_gui()
     end
 
     function app_data = update_ax2d_legend(app_data)
-        % 重新构建2D视图的图例, 包含本机/目标和当前显示的传感器范围
+        % 仅使用带HandleVisibility的汇总图层构建图例。不要把每条融合
+        % 航迹塞入图例，否则R2022 UIAxes会留下空白图例框或创建失败。
         if isempty(app_data) || ~isfield(app_data, 'anim_data') || isempty(app_data.anim_data)
             return;
         end
         ax2d = app_data.anim_data.ax2d;
-        handles = [];
-        names = {};
-
-        % 本机
-        if isfield(app_data.anim_data, 'h_own_line2d') && ishandle(app_data.anim_data.h_own_line2d)
-            handles(end+1) = app_data.anim_data.h_own_line2d; %#ok<AGROW>
-            names{end+1} = '本机'; %#ok<AGROW>
-        end
-
-        % 目标
-        if isfield(app_data.anim_data, 'h_tgt_line2d') && ~isempty(app_data.anim_data.h_tgt_line2d)
-            for jj = 1:length(app_data.anim_data.h_tgt_line2d)
-                h = app_data.anim_data.h_tgt_line2d{jj};
-                if ishandle(h)
-                    handles(end+1) = h; %#ok<AGROW>
-                    if isfield(app_data.anim_data, 'tgt_names') && length(app_data.anim_data.tgt_names) >= jj
-                        names{end+1} = app_data.anim_data.tgt_names{jj}; %#ok<AGROW>
-                    else
-                        names{end+1} = sprintf('T%d', jj); %#ok<AGROW>
-                    end
-                end
+        try
+            lg = legend(ax2d, 'show', 'Location', 'northeast', 'FontSize', 8);
+            if ~isempty(lg) && isvalid(lg) && isprop(lg, 'AutoUpdate')
+                lg.AutoUpdate = 'off';
             end
-        end
-
-        % 传感器范围 (2D)
-        if isfield(app_data, 'sensor_range_handles_2d')
-            sfields = fieldnames(app_data.sensor_range_handles_2d);
-            for sf = 1:length(sfields)
-                f = sfields{sf};
-                h = app_data.sensor_range_handles_2d.(f);
-                if isempty(h)
-                    continue;
-                end
-                % h may be array; take first valid handle
-                hh = h(1);
-                if ishandle(hh)
-                    handles(end+1) = hh; %#ok<AGROW>
-                    try
-                        dn = get(hh, 'DisplayName');
-                        if isempty(dn)
-                            dn = f;
-                        end
-                    catch
-                        dn = f;
-                    end
-                    names{end+1} = dn; %#ok<AGROW>
-                end
-            end
-        end
-
-        % 融合航迹 (2D)
-        if isfield(app_data, 'anim_data') && isfield(app_data.anim_data, 'h_fused_line2d')
-            for ff = 1:length(app_data.anim_data.h_fused_line2d)
-                h = app_data.anim_data.h_fused_line2d{ff};
-                if ishandle(h)
-                    handles(end+1) = h; %#ok<AGROW>
-                    names{end+1} = sprintf('融合T%d', app_data.anim_data.fused_ids(ff)); %#ok<AGROW>
-                end
-            end
-        end
-
-        % 应用图例 (避免空图例调用错误)
-        if ~isempty(handles)
-            try
-                % R2022 及部分 uiaxes 环境中，图例点击回调与嵌套函数组合
-                % 可能导致解析或对象兼容性问题；图例仅用于显示，不绑定交互回调。
-                legend(ax2d, handles, names, 'Location', 'northeast', 'FontSize', 7);
-            catch
-                % 如果legend设置失败则忽略
-            end
-        else
-            % 移除图例
-            try
-                legend(ax2d, 'off');
-            catch
-            end
+        catch
         end
     end
 

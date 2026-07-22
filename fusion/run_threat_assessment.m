@@ -72,7 +72,7 @@ function threat = run_threat_assessment(system_tracks, identity, ownship_state, 
 %              .closing_rate  - 接近速率 (m/s, 正值=接近, 负值=远离)
 %
 % =========================================================================
-% 威胁度计算模型 (待实现)
+% 威胁度计算模型 (v3.1算法接入)
 % =========================================================================
 %   距离威胁: T_dist = exp(-range_m / R_ref)
 %                       R_ref: 参考距离 (~100km)
@@ -102,7 +102,9 @@ function threat = run_threat_assessment(system_tracks, identity, ownship_state, 
 %   碰撞时间: tau_s = range_m / max(1, closing_rate)
 %
 % =========================================================================
-% 占位实现 (待替换)
+% 当前实现:
+%   以v3.1 AHP+熵权综合威胁评估为核心, 航迹几何量负责动态生成
+%   baseUtility, 识别结果负责提供类型/敌我/军民修正因子。
 % =========================================================================
 
     n = length(system_tracks);
@@ -120,7 +122,8 @@ function threat = run_threat_assessment(system_tracks, identity, ownship_state, 
         'factors', struct('distance',0,'speed',0,'altitude',0, ...
                           'heading',0,'type',0,'affil',0), ...
         'range_m', 0, 'speed_ms', 0, 'heading_deg', 0, ...
-        'closing_rate', 0), 1, n);
+        'closing_rate', 0, 'level_label', '低威胁', ...
+        'F_vector', [], 'threat_intermediate_v31', []), 1, n);
 
     for i = 1:n
         threat(i).id = system_tracks(i).id;
@@ -137,24 +140,182 @@ function threat = run_threat_assessment(system_tracks, identity, ownship_state, 
         threat(i).closing_rate = closing_rate;
         threat(i).tau_s        = range_m / max(1, closing_rate);
 
-        % TODO: 实现三阶段威胁评估
-        % 阶段1: 属性筛选
-        %   if identity(i).affil == 2 || identity(i).affil == 3
-        %       threat(i).level = 0; threat(i).alert = 'none'; continue; end
-        % 阶段2: 类型权重
-        %   type_weight = get_type_weight(identity(i).type_code);
-        % 阶段3: 航迹评分
-        %   T_dist = exp(-range_m / 100e3);
-        %   T_spd  = min(1, (speed_ms / 1000)^2);
-        %   T_alt  = exp(-0.5 * alt_km);
-        %   T_hdg  = ...;
-        %   score = affil_coeff * type_weight * ...
-        %           (0.35*T_dist + 0.25*T_spd + 0.15*T_alt + 0.25*T_hdg);
+        dyn = dynamic_threat_utilities(system_tracks(i), own_pos, own_vel, range_m, speed_ms, closing_rate);
+        threat(i).factors.distance = dyn(1);
+        threat(i).factors.speed = dyn(2);
+        threat(i).factors.heading = dyn(3);
+        threat(i).factors.altitude = dyn(4);
 
-        % 占位: 全部返回 level=0, alert='none'
-        threat(i).level = 0;
-        threat(i).score = 0;
-        threat(i).alert = 'none';
+        rec = recognition_from_identity(identity, i);
+        tcfg = threat_config_for_track(sim_config, dyn);
+
+        try
+            [thr_v31, mid_v31] = threat_assessment_v31(rec, tcfg);
+        catch ME
+            warning('v3.1威胁评估失败(track=%d): %s', threat(i).id, ME.message);
+            thr_v31 = fallback_threat(rec, dyn);
+            mid_v31 = struct('error', ME.message);
+        end
+
+        threat(i).score = max(0, min(1, thr_v31.score));
+        threat(i).level_label = char(string(thr_v31.level));
+        threat(i).level = level_code_from_v31(thr_v31.level, threat(i).score);
+        threat(i).alert = alert_from_level(threat(i).level);
+        threat(i).F_vector = thr_v31.F_vector;
+        threat(i).threat_intermediate_v31 = mid_v31;
+        threat(i).factors.type = get_type_factor(rec.type);
+        threat(i).factors.affil = get_affil_factor(rec.friendfoe, rec.military);
     end
 
+end
+
+function rec = recognition_from_identity(identity, idx)
+    if idx <= numel(identity) && isfield(identity(idx), 'recognition_v31') && ...
+            ~isempty(identity(idx).recognition_v31)
+        rec = identity(idx).recognition_v31;
+    elseif idx <= numel(identity)
+        rec.type = type_label_from_code(get_field_default(identity(idx), 'type_code', 0));
+        rec.friendfoe = friendfoe_label_from_affil(get_field_default(identity(idx), 'affil', 0));
+        rec.military = military_label_from_identity(identity(idx));
+    else
+        rec.type = '无人机';
+        rec.friendfoe = '未知';
+        rec.military = '未知';
+    end
+
+    if isempty(rec.type); rec.type = '无人机'; end
+    if isempty(rec.friendfoe); rec.friendfoe = '未知'; end
+    if isempty(rec.military); rec.military = '未知'; end
+end
+
+function tcfg = threat_config_for_track(sim_config, dyn)
+    cfg = recognition_v31_config();
+    if isstruct(sim_config) && isfield(sim_config, 'recognition_v31') && ...
+            isfield(sim_config.recognition_v31, 'threatConfig')
+        tcfg = sim_config.recognition_v31.threatConfig;
+    else
+        tcfg = cfg.threatConfig;
+    end
+    tcfg.baseUtility = dyn;
+end
+
+function utility = dynamic_threat_utilities(track, own_pos, own_vel, range_m, speed_ms, closing_rate)
+    rel_pos = track.pos_ecef - own_pos;
+    rel_vel = track.vel_ecef - own_vel;
+    distance_u = exp(-range_m / 80e3);
+    speed_u = min(1, (speed_ms / 1000)^2);
+    closing_u = min(1, max(0, closing_rate) / 800);
+
+    alt_m = 10000;
+    try
+        [~, ~, alt_m] = ecef_to_wgs84(track.pos_ecef(1), track.pos_ecef(2), track.pos_ecef(3));
+    catch
+    end
+    altitude_u = exp(-max(0, alt_m) / 12000);
+
+    heading_u = 0;
+    if norm(rel_pos) > 0 && norm(rel_vel) > 0
+        los_to_own = -rel_pos / norm(rel_pos);
+        vel_dir = rel_vel / norm(rel_vel);
+        heading_u = max(0, dot(los_to_own, vel_dir)) ^ 2;
+    end
+
+    utility = [distance_u, speed_u, max(closing_u, heading_u), altitude_u, 0.3];
+end
+
+function thr = fallback_threat(rec, dyn)
+    base = mean(dyn);
+    thr.score = base * get_type_factor(rec.type) * get_affil_factor(rec.friendfoe, rec.military);
+    thr.level = classifyThreatLevel(thr.score);
+    thr.F_vector = dyn;
+end
+
+function code = level_code_from_v31(level_label, score)
+    label = char(string(level_label));
+    if strcmp(label, '低威胁')
+        if score < 0.03
+            code = 0;
+        else
+            code = 1;
+        end
+    elseif strcmp(label, '中威胁')
+        code = 2;
+    elseif strcmp(label, '高威胁')
+        code = 3;
+    else
+        code = 4;
+    end
+end
+
+function alert = alert_from_level(level)
+    if level <= 1
+        alert = 'none';
+    elseif level == 2
+        alert = 'advisory';
+    elseif level == 3
+        alert = 'warning';
+    else
+        alert = 'critical';
+    end
+end
+
+function val = get_type_factor(type_label)
+    cfg = recognition_v31_config();
+    labels = cfg.threatConfig.typeThreatLabels;
+    values = cfg.threatConfig.typeThreatValues;
+    idx = find(strcmp(labels, char(string(type_label))), 1);
+    if isempty(idx)
+        val = 0.3;
+    else
+        val = values(idx);
+    end
+end
+
+function val = get_affil_factor(friendfoe, military)
+    cfg = recognition_v31_config();
+    ff = cfg.threatConfig.friendfoeThreatValues(strcmp(cfg.threatConfig.friendfoeThreatLabels, char(string(friendfoe))));
+    mil = cfg.threatConfig.militaryThreatValues(strcmp(cfg.threatConfig.militaryThreatLabels, char(string(military))));
+    if isempty(ff); ff = 0.45; end
+    if isempty(mil); mil = 0.45; end
+    val = 0.5 * ff + 0.5 * mil;
+end
+
+function label = type_label_from_code(code)
+    switch code
+        case 1; label = '战斗机';
+        case 2; label = '螺旋桨机';
+        case 3; label = '直升机';
+        case 4; label = '导弹';
+        case 5; label = '无人机';
+        case 6; label = '民航';
+        case 7; label = '运输机';
+        case 8; label = '预警机';
+        otherwise; label = '无人机';
+    end
+end
+
+function label = friendfoe_label_from_affil(affil)
+    switch affil
+        case 1; label = '敌方';
+        case 2; label = '我方';
+        otherwise; label = '未知';
+    end
+end
+
+function label = military_label_from_identity(id)
+    if isfield(id, 'military') && ~isempty(id.military)
+        label = id.military;
+    elseif isfield(id, 'affil') && id.affil == 3
+        label = '民用';
+    else
+        label = '未知';
+    end
+end
+
+function val = get_field_default(s, field, default_val)
+    if isstruct(s) && isfield(s, field) && ~isempty(s.(field))
+        val = s.(field);
+    else
+        val = default_val;
+    end
 end

@@ -1,7 +1,7 @@
-function generate_sample_data()
+function generate_sample_data(out_dir)
 % GENERATE_SAMPLE_DATA 生成供其他模块开发者早期调试用的样例仿真数据
 %
-% 生成2组 10批目标(含交叉航迹)的简单仿真样例, 分别导出为:
+% 生成2组10批目标样例和2组20目标棋盘式正交交叉样例, 分别导出为:
 %   docs/sample_data/sample_01_cross10.mat / .json
 %   docs/sample_data/sample_02_cross10.mat / .json
 %
@@ -12,7 +12,7 @@ function generate_sample_data()
 % 每组样例包含:
 %   .meta          — 种子/步长/总时长/参考原点等元信息
 %   .ownship       — 本机初始状态
-%   .targets       — 10个目标的初始属性(型号/类型/敌我/初始位置速度/RCS等)
+%   .targets       — 目标初始属性(型号/类型/敌我/初始位置速度/RCS/网格元数据等)
 %   .ground_truth  — 完整真值轨迹 (本机+10目标, 每步位置/速度)
 %   .sensor_meas_history — 每步全部传感器量测 (含 radar/eoir/esm/iff/adsb/tcas/ground_radar)
 %
@@ -31,8 +31,10 @@ function generate_sample_data()
         302, 'sample_04_groups20_perpendicular', 'groups20_perpendicular';
     };
 
-    out_dir = fileparts(mfilename('fullpath'));
-    out_dir = fullfile(out_dir, 'sample_data');
+    if nargin < 1 || isempty(out_dir)
+        out_dir = fileparts(mfilename('fullpath'));
+        out_dir = fullfile(out_dir, 'sample_data');
+    end
     if ~exist(out_dir, 'dir')
         mkdir(out_dir);
     end
@@ -74,8 +76,6 @@ function sample = build_one_sample(seed, scenario_kind)
     switch scenario_kind
         case 'groups20_perpendicular'
             opts.cross_time_s = sim_config.t_total * 0.5;
-            opts.lane_spacing_m = 300;
-            opts.longitudinal_spacing_m = 250;
             [ownship, targets, sensor_config] = scenario_crossing_groups20(sim_config, opts);
         otherwise
             opts.n_targets = 10;                      % 十批目标
@@ -125,7 +125,10 @@ function sample = build_one_sample(seed, scenario_kind)
 
     tgt_list = repmat(struct('id',0,'type_code',0,'type_name_en','','model_name','', ...
         'affiliation',0,'pos_lla0',[0 0 0],'vel_ned0',[0 0 0],'rcs',0, ...
-        'has_iff',false,'has_adsb',false,'is_emitter',false), 1, numel(targets));
+        'has_iff',false,'has_adsb',false,'is_emitter',false, ...
+        'group_id','','grid_row',0,'grid_column',0,'grid_altitude_layer',0, ...
+        'relative_path',struct()), ...
+        1, numel(targets));
     for i = 1:numel(targets)
         tgt_list(i).id           = targets(i).id;
         tgt_list(i).type_code    = targets(i).type_code;
@@ -138,6 +141,21 @@ function sample = build_one_sample(seed, scenario_kind)
         tgt_list(i).has_iff      = targets(i).has_iff;
         tgt_list(i).has_adsb     = targets(i).has_adsb;
         tgt_list(i).is_emitter   = targets(i).is_emitter;
+        if isfield(targets(i), 'group_id')
+            tgt_list(i).group_id = targets(i).group_id;
+        end
+        if isfield(targets(i), 'grid_row')
+            tgt_list(i).grid_row = targets(i).grid_row;
+        end
+        if isfield(targets(i), 'grid_column')
+            tgt_list(i).grid_column = targets(i).grid_column;
+        end
+        if isfield(targets(i), 'grid_altitude_layer')
+            tgt_list(i).grid_altitude_layer = targets(i).grid_altitude_layer;
+        end
+        if isfield(targets(i), 'relative_path') && isstruct(targets(i).relative_path)
+            tgt_list(i).relative_path = targets(i).relative_path;
+        end
     end
     sample.targets = tgt_list;
 

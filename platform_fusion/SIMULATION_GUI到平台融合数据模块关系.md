@@ -168,7 +168,7 @@ detection.attributes
 |---|---|---|---|---|---|
 | 机载雷达 | `radar` | `range_az_el_rdot` | 距离、方位、俯仰、径向速度 | `radar4d` | 能 |
 | 光电/红外 | `eoir` | `az_el` | 方位、俯仰 | `bearing2d` | 不能，进入低维缓存 |
-| ESM | `esm` | `az_el_emitter` | 方位、俯仰 | `bearing2d` | 不能，进入低维缓存 |
+| ESM | `esm` | `az_emitter` | 仅方位 | `azimuth1d` | 不能，进入低维缓存 |
 | IFF | `iff` | `range_az_identity` | 距离、方位 | `range_azimuth2d` | 不能，进入低维缓存 |
 | TCAS | `tcas` | `range_alt_bearing` | 距离、高度差、方位 | `range_az_el3d` | 能，速度以大协方差初始化 |
 | ADS-B | `adsb` | `pos_vel_alt` | 纬度、经度、高度、三维速度 | `state6d` | 能 |
@@ -546,7 +546,7 @@ GUI 按每个融合航迹 `id` 建立独立历史数组，并将 `pos_ecef` 转�
 |---|---:|---:|---:|---|
 | 本机雷达 | 是 | 是 | 是 | 转为 `radar4d` |
 | 本机EOIR | 是 | 是 | 是 | 转为 `bearing2d`，可关联/缓存 |
-| 本机ESM | 是 | 是 | 是 | 转为 `bearing2d`，可关联/缓存 |
+| 本机ESM | 是 | 是 | 是 | 转为 `azimuth1d`，可关联/缓存 |
 | 本机IFF | 是 | 是 | 是 | 转为 `range_azimuth2d`，可关联/缓存并更新属性 |
 | 本机TCAS | 是 | 是 | 是 | 转为 `range_az_el3d` |
 | 本机ADS-B | 是 | 是 | 是 | 转为相对 ENU `state6d` |

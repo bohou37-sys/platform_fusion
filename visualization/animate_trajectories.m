@@ -63,6 +63,7 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
     tgt_colors = cell(n_targets, 1);
     tgt_ls     = cell(n_targets, 1);
     tgt_names  = cell(n_targets, 1);
+    tgt_affiliations = zeros(1, n_targets);
 
     for ti = 1:n_targets
         tgt_traj = ground_truth.target_traj(ti);
@@ -76,6 +77,7 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
 
         aidx = tgt_info.affiliation + 1;
         if aidx < 1 || aidx > 4, aidx = 1; end
+        tgt_affiliations(ti) = aidx - 1;
         tgt_colors{ti} = affil_colors{aidx};
 
         tgt_motion = 'CV';
@@ -88,6 +90,20 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
 
         tgt_names{ti} = sprintf('T%d %s (%s)', ...
             tgt_info.id, tgt_info.model_name, affil_names{aidx});
+    end
+
+    % 有界交叉场景的目标随本机前移。全局坐标会叠加本机航程，使本应
+    % 正交的相对航迹表现为斜线；下方2D图改为本机相对局部视图以检查网格。
+    two_d_local_view = n_targets > 0 && ...
+        isfield(ground_truth.target_info, 'trajectory_mode') && ...
+        all(strcmp({ground_truth.target_info.trajectory_mode}, 'relative_bounded'));
+    own_enu_2d = own_enu;
+    tgt_enu_2d = tgt_enu;
+    if two_d_local_view
+        own_enu_2d = zeros(size(own_enu));
+        for ti = 1:n_targets
+            tgt_enu_2d{ti} = tgt_enu{ti} - own_enu;
+        end
     end
 
     % ===== 预计算地面雷达站 ENU =====
@@ -133,6 +149,12 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
     if ~all(isfinite(ylims)) || ylims(1) >= ylims(2), ylims = [-200e3, 200e3]; end
     if ~all(isfinite(zlims)) || zlims(1) >= zlims(2), zlims = [0, 15000]; end
 
+    xlims_2d = xlims;
+    ylims_2d = ylims;
+    if two_d_local_view
+        [xlims_2d, ylims_2d] = local_crossing_view_limits(tgt_enu_2d);
+    end
+
     % ===== 初始化 3D 坐标轴 =====
     cla(ax3d);
     hold(ax3d, 'on');
@@ -162,10 +184,12 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
             'o', 'MarkerSize', 8, 'MarkerFaceColor', tgt_colors{ti}, ...
             'MarkerEdgeColor', 'k', 'HandleVisibility', 'off');
         tinfo = ground_truth.target_info(ti);
-        text(ax3d, tgt_enu{ti}(1,1), tgt_enu{ti}(2,1), tgt_enu{ti}(3,1)+200, ...
-            sprintf('T%d %s', tinfo.id, tinfo.model_name), ...
-            'FontSize', 7, 'Color', tgt_colors{ti}, 'FontWeight', 'bold', ...
-            'HorizontalAlignment', 'center');
+        if n_targets <= 8
+            text(ax3d, tgt_enu{ti}(1,1), tgt_enu{ti}(2,1), tgt_enu{ti}(3,1)+200, ...
+                sprintf('T%d %s', tinfo.id, tinfo.model_name), ...
+                'FontSize', 7, 'Color', tgt_colors{ti}, 'FontWeight', 'bold', ...
+                'HorizontalAlignment', 'center');
+        end
     end
 
     % 地面雷达站标记 (3D, 静态)
@@ -205,7 +229,18 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
 
     h_tgt_line3d = cell(n_targets, 1);
     h_tgt_head3d = cell(n_targets, 1);
-    max_target_legend_entries = 48;  % R2022a 自动图例最多50项
+    h_truth_legend3d = gobjects(0);
+    % 目标较多时按敌我汇总图例，避免20个条目遮挡轨迹主体。
+    if n_targets > 8
+        h_truth_legend3d = gobjects(1, 2);
+        h_truth_legend3d(1) = plot3(ax3d, NaN, NaN, NaN, '-', 'Color', affil_colors{2}, ...
+            'LineWidth', 2, 'DisplayName', '敌方目标');
+        h_truth_legend3d(2) = plot3(ax3d, NaN, NaN, NaN, '-', 'Color', affil_colors{3}, ...
+            'LineWidth', 2, 'DisplayName', '我方目标');
+        max_target_legend_entries = 0;
+    else
+        max_target_legend_entries = 48;  % R2022a 自动图例最多50项
+    end
     for ti = 1:n_targets
         legend_visibility = 'on';
         if ti > max_target_legend_entries
@@ -224,7 +259,12 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
     configure_legend(lg3d);
 
     % 时间文本
-    h_time_txt3d = title(ax3d, 't = 0.0s', 'FontSize', 12, 'FontWeight', 'bold');
+    if two_d_local_view
+        h_time_txt3d = title(ax3d, '3D全局轨迹（含本机前飞）  t = 0.0s', ...
+            'FontSize', 12, 'FontWeight', 'bold');
+    else
+        h_time_txt3d = title(ax3d, 't = 0.0s', 'FontSize', 12, 'FontWeight', 'bold');
+    end
 
     rotate3d(ax3d, 'on');
 
@@ -232,64 +272,73 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
     cla(ax2d);
     hold(ax2d, 'on');
     grid(ax2d, 'on');
-    axis(ax2d, 'equal');
-    set(ax2d, 'XLim', xlims, 'YLim', ylims);
-    xlabel(ax2d, '东向 E (m)', 'FontSize', 10);
-    ylabel(ax2d, '北向 N (m)', 'FontSize', 10);
-
-    % 距离标尺圈
-    own_e0 = own_enu(1, 1);
-    own_n0 = own_enu(2, 1);
-    max_range = max(sqrt((all_e - own_e0).^2 + (all_n - own_n0).^2));
-    ring_radii = compute_ring_radii_anim(max_range);
-    theta = linspace(0, 2*pi, 180);
-    for ri = 1:length(ring_radii)
-        rv = ring_radii(ri);
-        plot(ax2d, own_e0 + rv*cos(theta), own_n0 + rv*sin(theta), ':', ...
-            'Color', [0.6,0.6,0.6], 'LineWidth', 0.5, ...
-            'HandleVisibility', 'off');
-        text(ax2d, own_e0 + rv, own_n0, sprintf('%.0fkm', rv/1000), ...
-            'FontSize', 7, 'Color', [0.5,0.5,0.5], ...
-            'HorizontalAlignment', 'left', 'VerticalAlignment', 'bottom');
+    if two_d_local_view
+        axis(ax2d, 'equal');
+        xlabel(ax2d, '相对东向 E (m)', 'FontSize', 10);
+        ylabel(ax2d, '相对北向 N (m)', 'FontSize', 10);
+    else
+        % 普通全景图优先填满下方宽面板，避免长航程场景被等比例坐标压窄。
+        axis(ax2d, 'normal');
+        xlabel(ax2d, '东向 E (m)', 'FontSize', 10);
+        ylabel(ax2d, '北向 N (m)', 'FontSize', 10);
     end
+    set(ax2d, 'XLim', xlims_2d, 'YLim', ylims_2d);
 
-    % 方位十字线
-    r_max = max_range * 1.1;
-    plot(ax2d, [own_e0, own_e0], [own_n0 - r_max, own_n0 + r_max], ':', ...
-        'Color', [0.7,0.7,0.7], 'LineWidth', 0.5, ...
-        'HandleVisibility', 'off');
-    plot(ax2d, [own_e0 - r_max, own_e0 + r_max], [own_n0, own_n0], ':', ...
-        'Color', [0.7,0.7,0.7], 'LineWidth', 0.5, ...
-        'HandleVisibility', 'off');
-    text(ax2d, own_e0, own_n0 + r_max*0.97, 'N', 'FontSize', 10, ...
-        'FontWeight', 'bold', 'Color', [0.4,0.4,0.4], ...
-        'HorizontalAlignment', 'center');
-    text(ax2d, own_e0 + r_max*0.97, own_n0, 'E', 'FontSize', 10, ...
-        'FontWeight', 'bold', 'Color', [0.4,0.4,0.4], ...
-        'HorizontalAlignment', 'left');
+    if ~two_d_local_view
+        % 距离标尺圈和方位十字线仅在全景图中绘制。
+        own_e0 = own_enu_2d(1, 1);
+        own_n0 = own_enu_2d(2, 1);
+        max_range = max(sqrt((all_e - own_e0).^2 + (all_n - own_n0).^2));
+        ring_radii = compute_ring_radii_anim(max_range);
+        theta = linspace(0, 2*pi, 180);
+        for ri = 1:length(ring_radii)
+            rv = ring_radii(ri);
+            plot(ax2d, own_e0 + rv*cos(theta), own_n0 + rv*sin(theta), ':', ...
+                'Color', [0.6,0.6,0.6], 'LineWidth', 0.5, ...
+                'HandleVisibility', 'off');
+            text(ax2d, own_e0 + rv, own_n0, sprintf('%.0fkm', rv/1000), ...
+                'FontSize', 7, 'Color', [0.5,0.5,0.5], ...
+                'HorizontalAlignment', 'left', 'VerticalAlignment', 'bottom');
+        end
 
-    % 起点标记 (静态)
-    plot(ax2d, own_enu(1,1), own_enu(2,1), 'p', ...
-        'MarkerSize', 12, 'MarkerFaceColor', [0,0.3,0.9], ...
-        'MarkerEdgeColor', 'k', 'HandleVisibility', 'off');
-    text(ax2d, own_enu(1,1), own_enu(2,1)+600, ...
-        sprintf('本机 H=%.0fm', own_enu(3,1)), ...
-        'FontSize', 7, 'FontWeight', 'bold', 'Color', [0,0.3,0.9], ...
-        'HorizontalAlignment', 'center');
+        r_max = max_range * 1.1;
+        plot(ax2d, [own_e0, own_e0], [own_n0 - r_max, own_n0 + r_max], ':', ...
+            'Color', [0.7,0.7,0.7], 'LineWidth', 0.5, ...
+            'HandleVisibility', 'off');
+        plot(ax2d, [own_e0 - r_max, own_e0 + r_max], [own_n0, own_n0], ':', ...
+            'Color', [0.7,0.7,0.7], 'LineWidth', 0.5, ...
+            'HandleVisibility', 'off');
+        text(ax2d, own_e0, own_n0 + r_max*0.97, 'N', 'FontSize', 10, ...
+            'FontWeight', 'bold', 'Color', [0.4,0.4,0.4], ...
+            'HorizontalAlignment', 'center');
+        text(ax2d, own_e0 + r_max*0.97, own_n0, 'E', 'FontSize', 10, ...
+            'FontWeight', 'bold', 'Color', [0.4,0.4,0.4], ...
+            'HorizontalAlignment', 'left');
+
+        plot(ax2d, own_enu_2d(1,1), own_enu_2d(2,1), 'p', ...
+            'MarkerSize', 12, 'MarkerFaceColor', [0,0.3,0.9], ...
+            'MarkerEdgeColor', 'k', 'HandleVisibility', 'off');
+        text(ax2d, own_enu_2d(1,1), own_enu_2d(2,1)+600, ...
+            sprintf('本机 H=%.0fm', own_enu_2d(3,1)), ...
+            'FontSize', 7, 'FontWeight', 'bold', 'Color', [0,0.3,0.9], ...
+            'HorizontalAlignment', 'center');
+    end
     for ti = 1:n_targets
         tinfo = ground_truth.target_info(ti);
-        plot(ax2d, tgt_enu{ti}(1,1), tgt_enu{ti}(2,1), 'o', ...
+        plot(ax2d, tgt_enu_2d{ti}(1,1), tgt_enu_2d{ti}(2,1), 'o', ...
             'MarkerSize', 7, 'MarkerFaceColor', tgt_colors{ti}, ...
             'MarkerEdgeColor', 'k', 'HandleVisibility', 'off');
-        text(ax2d, tgt_enu{ti}(1,1), tgt_enu{ti}(2,1)+500, ...
-            sprintf('T%d %s\nH=%.0fm', tinfo.id, tinfo.model_name, tgt_enu{ti}(3,1)), ...
-            'FontSize', 6, 'Color', tgt_colors{ti}, 'FontWeight', 'bold', ...
-            'HorizontalAlignment', 'center');
+        if n_targets <= 8
+            text(ax2d, tgt_enu_2d{ti}(1,1), tgt_enu_2d{ti}(2,1)+500, ...
+                sprintf('T%d %s\nH=%.0fm', tinfo.id, tinfo.model_name, tgt_enu_2d{ti}(3,1)), ...
+                'FontSize', 6, 'Color', tgt_colors{ti}, 'FontWeight', 'bold', ...
+                'HorizontalAlignment', 'center');
+        end
     end
 
     % 地面雷达站标记 (2D, 静态)
     h_gr_first = [];  % 初始为空, 确保 &&/ishandle 不会收到 gobjects(0)
-    if ~isempty(gr_enu)
+    if ~two_d_local_view && ~isempty(gr_enu)
         for gi = 1:size(gr_enu, 2)
             gx = gr_enu(1, gi); gy = gr_enu(2, gi);
             gr_max_r = 350e3;  % 默认覆盖圈半径
@@ -327,6 +376,14 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
 
     h_tgt_line2d = cell(n_targets, 1);
     h_tgt_head2d = cell(n_targets, 1);
+    h_truth_legend2d = gobjects(0);
+    if n_targets > 8
+        h_truth_legend2d = gobjects(1, 2);
+        h_truth_legend2d(1) = plot(ax2d, NaN, NaN, '-', 'Color', affil_colors{2}, ...
+            'LineWidth', 2, 'DisplayName', '敌方目标');
+        h_truth_legend2d(2) = plot(ax2d, NaN, NaN, '-', 'Color', affil_colors{3}, ...
+            'LineWidth', 2, 'DisplayName', '我方目标');
+    end
     for ti = 1:n_targets
         legend_visibility = 'on';
         if ti > max_target_legend_entries
@@ -342,7 +399,12 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
     lg2d = legend(ax2d, 'show', 'Location', 'northeast', 'FontSize', 7);
     configure_legend(lg2d);
 
-    h_time_txt2d = title(ax2d, 't = 0.0s', 'FontSize', 11, 'FontWeight', 'bold');
+    if two_d_local_view
+        h_time_txt2d = title(ax2d, '目标交叉局部俯视图 (相对本机)  t = 0.0s', ...
+            'FontSize', 11, 'FontWeight', 'bold');
+    else
+        h_time_txt2d = title(ax2d, 't = 0.0s', 'FontSize', 11, 'FontWeight', 'bold');
+    end
 
     % ===== 组装输出 =====
     anim_data = struct();
@@ -352,9 +414,13 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
     anim_data.n_targets   = n_targets;
     anim_data.own_enu     = own_enu;
     anim_data.tgt_enu     = tgt_enu;
+    anim_data.own_enu_2d  = own_enu_2d;
+    anim_data.tgt_enu_2d  = tgt_enu_2d;
+    anim_data.two_d_local_view = two_d_local_view;
     anim_data.tgt_colors  = tgt_colors;
     anim_data.tgt_ls      = tgt_ls;
     anim_data.tgt_names   = tgt_names;
+    anim_data.tgt_affiliations = tgt_affiliations;
 
     anim_data.h_own_line3d = h_own_line3d;
     anim_data.h_own_line2d = h_own_line2d;
@@ -364,11 +430,29 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
     anim_data.h_tgt_line2d = h_tgt_line2d;
     anim_data.h_tgt_head3d = h_tgt_head3d;
     anim_data.h_tgt_head2d = h_tgt_head2d;
+    anim_data.h_truth_legend3d = h_truth_legend3d;
+    anim_data.h_truth_legend2d = h_truth_legend2d;
     anim_data.h_time_txt3d = h_time_txt3d;
     anim_data.h_time_txt2d = h_time_txt2d;
     anim_data.ax3d = ax3d;
     anim_data.ax2d = ax2d;
 
+end
+
+function [xlims, ylims] = local_crossing_view_limits(tgt_enu)
+% 为棋盘交叉局部图预留横向宽画幅，保证1km网格不会被压成窄条。
+    all_e = [];
+    all_n = [];
+    for ti = 1:numel(tgt_enu)
+        all_e = [all_e, tgt_enu{ti}(1, :)]; %#ok<AGROW>
+        all_n = [all_n, tgt_enu{ti}(2, :)]; %#ok<AGROW>
+    end
+    e_center = (min(all_e) + max(all_e)) / 2;
+    n_center = (min(all_n) + max(all_n)) / 2;
+    n_span = max(8e3, max(all_n) - min(all_n) + 2e3);
+    e_span = max(16e3, 2.4 * n_span);
+    xlims = e_center + [-0.5, 0.5] * e_span;
+    ylims = n_center + [-0.5, 0.5] * n_span;
 end
 
 function configure_legend(lg)
@@ -378,9 +462,6 @@ function configure_legend(lg)
     end
     if isprop(lg, 'AutoUpdate')
         lg.AutoUpdate = 'off';
-    end
-    if isprop(lg, 'ItemHitFcn')
-        lg.ItemHitFcn = @cb_legend_click;
     end
 end
 

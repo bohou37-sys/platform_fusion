@@ -692,16 +692,16 @@ flowchart TD
 
 ### 10.1 样例数据
 
-已提供两组 10 批目标交叉样例和两组 20 目标双组垂直交叉样例，便于其他模块早期调试：
+已提供两组 10 批目标交叉样例和两组 20 目标棋盘式正交交叉样例，便于其他模块早期调试：
 
 | 文件 | 说明 |
 |---|---|
 | `docs/sample_data/sample_01_cross10.mat` / `.json` | 种子101，10批目标，15s，`dt=0.02s` |
 | `docs/sample_data/sample_02_cross10.mat` / `.json` | 种子202，10批目标，15s，`dt=0.02s` |
-| `docs/sample_data/sample_03_groups20_perpendicular.mat` / `.json` | 种子301，20批目标，A/B两组各10批，两组航向近似垂直并在中段短暂交叉 |
-| `docs/sample_data/sample_04_groups20_perpendicular.mat` / `.json` | 种子302，同上，随机速度/高度/RCS和敌我属性不同 |
+| `docs/sample_data/sample_03_groups20_perpendicular.mat` / `.json` | 种子301，20批目标，四横四竖棋盘式主航迹，90度有界交叉 |
+| `docs/sample_data/sample_04_groups20_perpendicular.mat` / `.json` | 种子302，同上；RCS按档案随机，敌我固定为10敌/10我 |
 
-20目标双组垂直交叉样例由 `scenarios/scenario_crossing_groups20.m` 生成。每组10批目标，A组大致西向东，B组大致南向北；两组类型合计比例按《仿真场景设置v2》折算为 12民航、2战斗机、2直升机、2导弹、1运输机、1预警机。最小接近距离约束使用 `sim_config.scenario.min_approach_distance`，默认20m；样例中采用300m航路间隔，保证交叉但不重合。
+20目标双组网格交叉样例由 `scenarios/scenario_crossing_groups20.m` 生成。每组10批目标，A组相对本机向东、B组相对本机向南，交叉角为90度；平面上为四条横向、四条纵向主航迹，相邻主线间距约1km。各主线含2~3个同向目标，其中第2、第4条横向主线各有一对同平面位置、垂直相差约1km的副航迹。目标在本机前方约73~87km的有界区域内随本机平移，类型合计仍为12民航、2战斗机、2直升机、2导弹、1运输机、1预警机，敌我固定为10敌/10我。目标高度位于8~10km带内，默认最小三维间距不低于1km；该距离超出光电典型有效距离，具体检测由各传感器量程决定。
 
 样例字段：
 
@@ -713,6 +713,16 @@ sample.ground_truth
 sample.sensor_meas_history
 sample.ground_radar_meas_history
 ```
+
+其中棋盘场景的 `sample.targets(i)` 额外给出 `group_id`（`eastbound` 或
+`southbound`）、`grid_row`（第几条主航迹）、`grid_column`（主航迹内序号）、
+`grid_altitude_layer`（0=竖向8km层、1=横向9km主层、2=横向10km副层）和
+`relative_path`（相对本机有界轨迹参数）。
+
+可视化约定：红、绿实线分别为敌方、我方真值航迹；橙色点划线为平台级融合航迹，
+紫色虚线为体系级融合航迹，二者均不是传感器探测范围。20目标交叉场景的下方
+俯视图采用相对本机局部坐标，两级融合航迹也按同一坐标转换后绘制；左侧
+“图层与传感器显示”可分别开关本机、敌方目标、我方目标、平台融合和体系融合航迹。
 
 其中 `sample.ground_truth` 是给误差分析使用的真值块，包含：
 

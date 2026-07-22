@@ -3,7 +3,7 @@ function sensor_meas = esm_sensor(ground_truth, ownship_state, esm_params, t, k)
 %
 % 模拟被动截获辐射源信号:
 % - 仅探测主动辐射的目标 (is_emitter=true)
-% - 输出方位角/俯仰角 + 辐射源特征参数
+% - 仅输出方位角 + 辐射源特征参数；俯仰角仅用于内部覆盖判定
 %
 % 输入:
 %   ground_truth  - struct, 真相数据

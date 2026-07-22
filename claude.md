@@ -36,7 +36,7 @@ track/
 │
 ├── scenarios/                       # 预定义仿真场景
 │   ├── scenario_random_airspace.m   # 随机密集空域场景 (默认, 50~100批+交叉/平行航迹) ✅
-│   └── scenario_crossing_groups20.m # 20目标双组垂直交叉调试场景 ✅
+│   └── scenario_crossing_groups20.m # 20目标四横四竖棋盘交叉调试场景 ✅
 │
 ├── ground_truth/                    # 第1层：地理与态势真相层
 │   ├── entity_models/               # 实体定义与建模
@@ -596,12 +596,12 @@ IFF询问应答:
 | 组合机动 | `ground_truth/motion_models/motion_composite.m` | ✅ 已完成 | 切换CV/CA/CT |
 | 轨迹生成 | `ground_truth/motion_models/generate_trajectory.m` | ✅ 已完成 | 航路点+航段管理 |
 | 坐标转换 | `ground_truth/coordinate/*.m` | ✅ 已完成 | 9个函数全部完成 (含cartesian_to_spherical) |
-| 真相层主函数 | `ground_truth/run_ground_truth.m` | ✅ 已完成 | |
+| 真相层主函数 | `ground_truth/run_ground_truth.m` | ✅ 已完成 | 支持标准轨迹及 `relative_path` 相对本机有界轨迹 |
 | 机载雷达 | `sensor_models/radar_sensor.m` | ✅ 已完成 | 距离/方位/俯仰/径向速度 |
 | 地面雷达 | `sensor_models/ground_radar_sensor.m` | ✅ 已完成 | 固定站雷达仿真 |
 | 地面雷达调用 | `sensor_models/run_ground_radar_models.m` | ✅ 已完成 | 多站调用 |
 | 光电/红外 | `sensor_models/eoir_sensor.m` | ✅ 已完成 | 方位/俯仰, 天气影响 |
-| ESM传感器 | `sensor_models/esm_sensor.m` | ✅ 已完成 | 方位/俯仰+辐射源特征 |
+| ESM传感器 | `sensor_models/esm_sensor.m` | ✅ 已完成 | 仅方位+辐射源特征；俯仰仅用于内部覆盖判定 |
 | IFF传感器 | `sensor_models/iff_sensor.m` | ✅ 已完成 | 距离/方位+身份编码 |
 | ADS-B传感器 | `sensor_models/adsb_sensor.m` | ✅ 已完成 | 位置/速度/高度/ICAO/航班号 |
 | TCAS传感器 | `sensor_models/tcas_sensor.m` | ✅ 已完成 | 相对距离/高度/方位+TA/RA告警 |
@@ -631,17 +631,18 @@ IFF询问应答:
 | **GUI适配** | `platform_fusion/run_platform_fusion_adapter.m` | ✅ 已完成 | GUI调用适配, 发布confirmed/coasting航迹+识别+威胁 |
 | **体系级融合** | `fusion/run_system_fusion.m` | ✅ Phase D 完成 | 1490行, 11 persistent: Phase A(地面雷达跟踪)+B(五模块T2TF)+C(微观埋点)+D(物理隔离+盲推外推), T2TA纯关联模式 |
 | 地面雷达ECEF转换 | `fusion/ground_radar_to_ecef.m` | ✅ 已完成 | 球坐标→ECEF + 雅可比协方差变换 + rdot速度投影 (336行) |
-| **综合识别主控** | `fusion/run_identification.m` | 🔶 部分实现 | 135行, 4级识别接口完整, 核心判决逻辑占位(按速度粗略分类) |
-| **威胁评估主控** | `fusion/run_threat_assessment.m` | 🔶 部分实现 | 160行, 三阶段评估接口+几何量计算, 评分逻辑占位(全返回level=0) |
-| **融合主函数** | `fusion/run_fusion.m` | ✅ 已完成 | 272行, 4模块串行调度器+1Hz 3D空间全息快照落盘 |
+| **综合识别主控** | `fusion/run_identification.m` | ✅ 已接入 v3.1 | 从体系级航迹 `sensor_attrs` 提取雷达/ESM/ADS-B证据，D-S融合输出类型、敌我、军民属性；不读取仿真真值 |
+| **威胁评估主控** | `fusion/run_threat_assessment.m` | ✅ 已接入 v3.1 | AHP+熵权综合权重，结合航迹距离/速度/接近率/高度和识别属性输出评分与等级 |
+| **融合主函数** | `fusion/run_fusion.m` | ✅ 已完成 | 4模块串行调度器；第四诊断输出记录平台/体系航迹快照及四模块逐帧耗时 |
 | 离线分析: 地面站航迹 | `Ground_station_tracks_analyze.m` | ✅ 已完成 | 地面雷达站航迹离线分析 |
 | 离线分析: T2TA航迹 | `T2TA_tracks_analyze.m` | ✅ 已完成 | T2TA关联航迹离线分析 |
 | 离线分析: T2TA正确率 | `T2TA_Correct_associationate_rate.m` | ✅ 已完成 | T2TA正确关联率离线分析 |
 | 离线分析: 算法耗时 | `analyze_algorithm_time.m` | ✅ 已完成 | 算法耗时离线分析 |
 | 融合RMSE | `evaluation/compute_fusion_metrics.m` | ✅ 已完成 | 按航迹+全局RMSE |
+| 管线评估 | `evaluation/compute_pipeline_metrics.m` | ✅ 已完成 | 平台/体系融合精度与覆盖率、识别准确率、威胁输出分布及逐模块耗时 |
 | 动画初始化 | `visualization/animate_trajectories.m` | ✅ 已完成 | 预计算ENU+动态句柄+地面雷达站可视化；R2022a UIAxes使用DisplayName图例，最多显示前48个目标，避免空图例对象报错和50项警告 |
 | 动画帧绘制 | `visualization/draw_anim_frame.m` | ✅ 已完成 | 高效更新XData/YData/ZData |
-| 仿真GUI | `simulation_gui.m` | ✅ 已完成 | uifigure版；调用独立命名的`platform_fusion/run_platform_fusion_adapter.m`，不再与`fusion/run_fusion.m`同名抢占路径 |
+| 仿真GUI | `simulation_gui.m` | ✅ 已完成 | 完整融合链或“仅生成场景”二选一；后者保留真值/量测/回放并跳过融合、识别、威胁评估及精度统计 |
 | 默认随机场景 | `scenarios/scenario_random_airspace.m` | ✅ 已完成 | 50~100批随机目标, 6:1:1:1:0.5:0.5比例, 敌我5:5, 保证交叉+平行贴近航迹 (旧 scenario_dense_airspace 已删除) |
 
 ### 当前开发阶段
@@ -675,9 +676,13 @@ IFF询问应答:
 - 4个离线分析脚本: Ground_station_tracks_analyze / T2TA_tracks_analyze / T2TA_Correct_associationate_rate / analyze_algorithm_time
 - Phase D 冒烟测试 `tests/test_phaseD_smoke.m` 通过
 
-**Phase 4: 综合识别与威胁评估** ← 当前阶段 (接口完整, 核心逻辑待实现)
-- `fusion/run_identification.m` (135行): 4级识别优先级框架完整 (ADS-B>IFF>ESM>航迹推断), 当前仅按速度粗略分类
-- `fusion/run_threat_assessment.m` (160行): 三阶段评估框架+几何量计算完整 (距离/速度/高度/接近率/碰撞时间), 评分逻辑为占位
+**Phase 4: 综合识别与威胁评估** ✅ v3.1 已接入 (2026-07-20)
+- `fusion/recognition_v31/`：D-S证据融合识别、AHP+熵权综合威胁评估及其默认配置。
+- `run_identification.m`：只消费体系级航迹已经关联的 `sensor_attrs` 与航迹状态；雷达/ESM/ADS-B作为证据源，ADI当前只上报位置，不作为敌我识别证据。属性传感器缺少某一识别维度时，只为该维度补充低置信度航迹证据。`target_id_true` 和其他真值字段仅供评估，禁止进入识别关联。
+- `run_threat_assessment.m`：以航迹几何量构造距离、速度、接近率、高度效用，以识别的类型、敌我、军民属性进行修正，输出 `score`、`level`、`alert`、`F_vector` 及中间量。
+- 评估显示：`run_fusion` 不修改算法输入输出契约的前三个返回值，额外提供诊断输出；GUI 在仿真结束时通过 `compute_pipeline_metrics.m` 汇总平台/体系融合位置与速度RMSE、覆盖率、识别类型/敌我准确率、威胁输出分布和各模块耗时。真值仅用于评估。
+- 运行进度：GUI 每个仿真步刷新步骤号、完成百分比、量测数、四模块输出数，以及平台融合/体系融合/识别/威胁评估/总计的单步耗时和累计耗时；运行进度对话框支持取消。需要逐步写入命令行时勾选“逐步输出到命令行”，默认关闭以避免 15000 步默认仿真被控制台 I/O 拖慢。关闭窗口会先停止仿真，运行回调检测到窗口失效后直接返回，不再访问已删除控件。
+- 左侧布局：为兼容 MATLAB R2022，取消固定高度内部画布和整列滚动定位。左侧改为“场景配置”和“运行与回放”两个页签：前者承载仿真参数、本机配置、目标配置，后者承载运行、回放、传感器覆盖、统计和状态；目标配置使用场景页剩余高度，不再挤压下方运行控件。
 
 **Phase 5: 预处理层补全** 🔲 待实现
 - `preprocessing/coordinate_transform.m` / `time_sync.m` / `data_format_unify.m` / `error_correction.m` 均为占位
@@ -750,26 +755,21 @@ IFF询问应答:
 ### 13.2 界面布局
 | 区域 | 位置 | 内容 |
 | ------ | ------ | ------ |
-| 仿真参数 | 左上 | 总时间、步长、随机种子 |
-| 本机配置 | 左中上 | 经纬度、高度、速度(NED)、运动模型、ω参数、**加速度(An/Ae/Ad)**、传感器勾选(6种) |
-| 目标配置 | 左中下 | 目标列表(listbox)、添加/删除/更新、场景类型下拉框、生成场景/场景配置按钮、型号/类型/敌我/位置/速度/RCS/运动模型/ω/**加速度(An/Ae/Ad)**/IFF/ADS-B/辐射源 |
-| 运行控制 | 左中下 | 运行/停止/清除图形/导出结果/保存配置/加载配置 |
-| 回放控制 | 左底 | ▶播放/⏸暂停/⏮重置/速度(1x~50x)/步间隔(1~100步)/进度滑块 |
+| 场景配置页 | 左侧页签一 | 仿真参数、本机配置、目标配置：目标列表(listbox)、添加/删除/更新、场景类型下拉框、生成场景/场景配置按钮、型号/类型/敌我/位置/速度/RCS/运动模型/ω/**加速度(An/Ae/Ad)**/IFF/ADS-B/辐射源 |
+| 运行与回放页 | 左侧页签二 | 运行仿真、仅生成场景、停止、清除图形、导出结果、保存配置/加载配置；回放、传感器覆盖显示、传感器统计和运行状态 |
 | 3D可视化 | 右上 | axes3d, ENU坐标系, 自由旋转, 动画回放 |
 | 2D俯视图 | 右下 | axes2d, 上帝视角鸟瞰, 距离标尺圈+方位十字线, 动画回放 |
 
-### 13.2.1 响应式布局 (ResizeFcn)
-GUI 通过 `ResizeFcn` 回调实现窗口缩放时的自适应布局:
-- **左侧面板**: 外层 `left_panel` (Tag=`left_panel`) 固定宽度 450px，高度随窗口变化
-  - 内层 `left_inner` (Tag=`left_inner`) 固定高度 930px，锚定在外层面板**顶部**
-  - 内部控件使用绝对像素定位 (基于930px设计高度)，不随窗口缩放
-  - 窗口变高时，外层面板底部出现空白；窗口变矮时，底部控件被裁剪
-- **右侧3D面板**: Tag=`panel_3d`，占右侧上半部分，宽高自适应
-- **右侧2D面板**: Tag=`panel_2d`，占右侧下半部分，宽高自适应
-- **最小窗口尺寸**: 无强制最小值，但右侧宽度不小于200px、高度不小于200px
+### 13.2.1 响应式布局
+GUI 使用 `uigridlayout` 管理主窗口缩放。
+- **左侧面板**: 主网格列宽为 520px；采用 `uitabgroup` 将互斥操作分为两个页签，避免 MATLAB R2022 `uipanel.Scrollable` 对固定内部画布的初始位置和滚动范围处理不一致。
+  - **场景配置**: 仿真参数和本机配置为固定行，目标配置占用其余高度；目标编辑区自身保留滚动能力。
+  - **运行与回放**: 运行控制、回放控制、传感器覆盖显示、传感器统计和状态均位于独立页签内，始终不会被目标编辑区裁剪。
+- **右侧3D/2D面板**: 由右侧网格上下各占一半并随窗口大小自适应。
 
 ### 13.3 核心功能
-- **目标场景生成**: 目标配置区提供场景类型下拉框，支持 `scenario_random_airspace` 默认密集空域场景(50~100批目标, 含交叉/平行贴近航迹)和 `scenario_crossing_groups20` 20目标双组垂直交叉调试场景。
+- **目标场景生成**: 目标配置区提供场景类型下拉框，支持 `scenario_random_airspace` 默认密集空域场景(50~100批目标, 含交叉/平行贴近航迹)和 `scenario_crossing_groups20` 20目标四横四竖棋盘交叉调试场景。
+- **仅生成场景**: 运行控制区的同名按钮生成真值轨迹、全部传感器量测和回放画面，但不调用预处理、平台/体系融合、识别、威胁评估及精度统计。
 - **运动模型选择**: CV / CA / CT 下拉选择 (本机和各目标独立配置)
 - **CA加速度配置**: 选择CA运动模型时可设置 An(m/s²)、Ae(m/s²)、Ad(m/s²) 三轴加速度
 - **传感器勾选**: 6种传感器可独立启用/禁用
@@ -975,3 +975,14 @@ draw_anim_frame(anim_data, frame_idx)
 - `plot_main_style_results` 的总关联柱状图仅保留正确关联、错误关联和漏关联，不再混入分母口径不同的虚假航迹率。
 - 逐帧关联统计图仅保留正确、错误、漏关联、已分配数量及累计正确率，不再叠加虚假航迹曲线。
 - 新增独立的 `fusion false track rate` 图：上半图显示逐帧虚假航迹数与已建立航迹数，下半图显示逐帧虚假航迹率，并在标题中标明累计“虚假航迹样本数 / 已建立航迹样本数”。
+
+## 32. 2026-07-21 ESM单方位与20目标网格场景
+
+- `esm_sensor.m` 的接口明确为 `az_emitter`：`meas_value` 与 `meas_cov` 均为一维方位角；真实俯仰角只参与ESM内部覆盖判定，不进入传输、关联或识别输入。平台量测适配文档同步改为 `azimuth1d`。
+- 恢复 `relative_path` 真值轨迹：`run_ground_truth` 在目标声明相对路径时调用 `generate_relative_trajectory`，目标随本机平移且速度在ECEF坐标系正确叠加，避免本机前飞后目标落入后向盲区。
+- `scenario_crossing_groups20` 更新为两组各10目标的四横四竖棋盘航迹：东向/南向严格90度、相邻主航迹间距约1km、每条主线含2~3个同向目标；第2、第4条横向主线各有一对同平面位置但垂直相差约1km的副航迹。目标高度限制为8~10km、总敌我固定为10敌/10我；类型档案（含RCS范围）继承GUI“场景配置”。目标随本机保持在前方约73~87km；真值验证最小三维间距为1000.0m。GUI下方2D视图在该相对有界场景自动使用本机相对局部坐标，以展示棋盘交叉；体系融合航迹绘制前同样减去逐帧本机位移，避免全局ENU轨迹错叠到局部图。上方3D视图保留固定ENU全局态势并明确标注“含本机前飞”，因此其屏幕航迹不应按相对90度交叉解读。紫色虚线表示体系级融合航迹，不是传感器范围；图例只显示本机、敌方、我方和体系融合四类，使用显式固定句柄构造以兼容 R2022 的 `AutoUpdate='off'` 行为；左侧“图层与传感器显示”可稳定切换真值/融合航迹显隐。该距离超过光电典型有效距离，是否检测由各传感器量程决定。
+- 平台级融合的逐帧输出一直保存在 `results.platform_tracks_history` 并已用于精度统计，但旧GUI只读取 `fusion_tracks_history`，所以仅能看到紫色体系级航迹。现新增橙色点划线“平台融合航迹”、独立图层复选框和图例项；平台/体系两层都在20目标局部俯视图中减去逐帧本机ENU位置，保证可与棋盘真值轨迹直接比较。
+- 图层开关细化为本机、敌方目标、我方目标、平台融合、体系融合五项；20目标场景仅有敌/我两类，其他场景中的未知/民航目标随“我方目标”组统一显隐。为满足甲方联调口径，机载雷达的5m^2基准探测距离和硬上限均改为150km，仍按RCS四次方根缩放；光电晴天、薄雾、小雨的仿真作用距离均统一为150km，以隔离天气衰减影响。这样80km棋盘场景可同时产生雷达、光电量测；该参数是联调假设，不再代表原始规范中的最低保证距离。
+- 修复图层开关状态回写：动画初始化完成后必须将含 `anim_data` 的 `app` 写回 `figure.UserData`。此前仿真结束尾部重新读取了动画初始化前的 `UserData` 并覆盖局部 `app`，使复选框回调总是读到空动画数据而直接返回；现已在启用回放控件时回写。为彻底隔离回放等回调对 `UserData` 的覆盖，动画句柄同时存入 `figure` 专用 `appdata('track_anim_data')`，显隐逻辑收敛到可独立测试的 `visualization/set_track_layer_visibility.m`。该修复不改动任何融合算法。
+- 150km联调结果（`sim_results.json`，2026-07-21）表明高频光电量测进入后需要算法侧专项调参：总量测325,514，其中雷达50,590、光电259,271；平台融合位置RMSE 2,247m、平均活跃航迹12.42，体系级RMSE 1,743m、平均活跃航迹27.64，识别联合准确率0.9%。与原22/31km量程运行相比，量测增加但航迹/识别恶化；场景和接口链路已通，根因应优先检查平台融合对 `bearing2d` 光电量测的关联门限、低维量测缓存和权重，而不是将纯方位量测伪造成带距离量测。
+- GUI运行控制新增“仅生成场景”按钮：生成真值、传感器量测、统计和回放，跳过预处理、平台/体系融合、识别、威胁评估及精度统计；结果保留在 `app.results`，可正常导出。

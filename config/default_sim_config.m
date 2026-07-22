@@ -53,4 +53,7 @@ function sim_config = default_sim_config()
     sim_config.results_dir  = 'results';
     sim_config.verbose      = true;               % 是否输出详细日志
 
+    % 综合识别/威胁评估 v3.1 算法配置
+    sim_config.recognition_v31 = recognition_v31_config();
+
 end

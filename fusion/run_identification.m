@@ -56,7 +56,7 @@ function identity = run_identification(system_tracks, preprocessed, sim_config)
 %                .source       - 字符串, 识别来源 ('adsb'/'iff'/'esm'/'track')
 %
 % =========================================================================
-% 识别流程 (待实现)
+% 识别流程 (v3.1算法接入)
 % =========================================================================
 %   for each track:
 %     [1] ADS-B识别:
@@ -89,7 +89,9 @@ function identity = run_identification(system_tracks, preprocessed, sim_config)
 %         identity.level = 4; identity.conf = 0.3
 %
 % =========================================================================
-% 占位实现 (待替换)
+% 当前实现:
+%   使用 recognition_v31/build_recognition_input_v31.m 将系统量测转换为
+%   v3.1算法输入, 再调用 DS_fusion.m 得到类型/敌我/军民属性。
 % =========================================================================
 
     n = length(system_tracks);
@@ -102,34 +104,156 @@ function identity = run_identification(system_tracks, preprocessed, sim_config)
         'id', 0, 'affil', 0, 'type_code', 0, 'label', '未知', ...
         'model_name', '未知', 'conf', 0, 'iff_code', -1, ...
         'esm_info', [], 'adsb_icao', '', 'adsb_callsign', '', ...
-        'level', 4, 'source', 'track'), 1, n);
-
-    type_labels = {'未知','战斗机','螺旋桨机','直升机','导弹','无人机','民航'};
+        'level', 4, 'source', 'recognition_v31', ...
+        'military', '未知', 'recognition_v31', [], ...
+        'recognition_intermediate_v31', []), 1, n);
 
     for i = 1:n
         identity(i).id = system_tracks(i).id;
 
-        % TODO: 实现多层识别逻辑
-        % [1] ADS-B优先
-        % [2] IFF次之
-        % [3] ESM辐射源数据库比对
-        % [4] 航迹运动特征推断
+        [sensorData, conf, labels] = build_recognition_input_v31( ...
+            system_tracks(i), preprocessed, sim_config);
 
-        % 占位: 从航迹速度做最粗略的类型猜测 (置信度很低)
-        spd_kmh = norm(system_tracks(i).vel_ecef) * 3.6;
-        if spd_kmh > 2000
-            identity(i).type_code = 4; % 导弹
-        elseif spd_kmh > 1000
-            identity(i).type_code = 1; % 战斗机
-        elseif spd_kmh > 600
-            identity(i).type_code = 6; % 民航
-        elseif spd_kmh > 200
-            identity(i).type_code = 5; % 无人机/螺旋桨
-        else
-            identity(i).type_code = 3; % 直升机等
+        try
+            [recResult, recMid] = DS_fusion(sensorData, conf, labels);
+        catch ME
+            warning('v3.1综合识别失败(track=%d): %s', identity(i).id, ME.message);
+            recResult = fallback_recognition(system_tracks(i));
+            recMid = struct('error', ME.message, 'sensorData', sensorData);
         end
-        identity(i).label = type_labels{identity(i).type_code + 1};
-        identity(i).conf  = 0.2;  % 占位置信度极低
+
+        identity(i).recognition_v31 = recResult;
+        identity(i).recognition_intermediate_v31 = recMid;
+        identity(i).type_code = type_code_from_label(recResult.type);
+        identity(i).label = label_or_unknown(recResult.type);
+        identity(i).affil = affil_code_from_label(recResult.friendfoe, recResult.military);
+        identity(i).military = label_or_unknown(recResult.military);
+        identity(i).conf = estimate_v31_confidence(recMid);
+        identity(i).level = source_level(sensorData);
+        identity(i).source = source_name(sensorData);
+        identity(i) = copy_published_attributes(system_tracks(i), identity(i));
     end
 
+end
+
+function identity = copy_published_attributes(track, identity)
+% 将融合器已关联到本航迹的属性原样带到兼容输出字段，不读取仿真真值。
+    if ~isfield(track, 'sensor_attrs') || ~isstruct(track.sensor_attrs)
+        return;
+    end
+    attrs = track.sensor_attrs;
+
+    if isfield(attrs, 'iff_code') && isnumeric(attrs.iff_code) && ...
+            isscalar(attrs.iff_code) && isfinite(attrs.iff_code) && attrs.iff_code >= 0
+        identity.iff_code = attrs.iff_code;
+    end
+    if isfield(attrs, 'esm_info') && isstruct(attrs.esm_info)
+        identity.esm_info = attrs.esm_info;
+        if isfield(attrs.esm_info, 'model_name') && ~isempty(attrs.esm_info.model_name)
+            identity.model_name = label_or_unknown(attrs.esm_info.model_name);
+        end
+    end
+    if isfield(attrs, 'adsb_info') && isstruct(attrs.adsb_info)
+        if isfield(attrs.adsb_info, 'icao_code') && ~isempty(attrs.adsb_info.icao_code)
+            identity.adsb_icao = label_or_unknown(attrs.adsb_info.icao_code);
+        end
+        if isfield(attrs.adsb_info, 'callsign') && ~isempty(attrs.adsb_info.callsign)
+            identity.adsb_callsign = label_or_unknown(attrs.adsb_info.callsign);
+        end
+    end
+end
+
+function rec = fallback_recognition(track)
+    rec.type = infer_type_from_speed(track);
+    rec.friendfoe = '未知';
+    rec.military = '未知';
+end
+
+function label = infer_type_from_speed(track)
+    speed_kmh = norm(track.vel_ecef) * 3.6;
+    if speed_kmh > 2200
+        label = '导弹';
+    elseif speed_kmh > 900
+        label = '战斗机';
+    elseif speed_kmh > 650
+        label = '民航';
+    elseif speed_kmh > 250
+        label = '无人机';
+    else
+        label = '直升机';
+    end
+end
+
+function code = type_code_from_label(label)
+    switch label_or_unknown(label)
+        case '战斗机'; code = 1;
+        case '螺旋桨机'; code = 2;
+        case '直升机'; code = 3;
+        case '导弹'; code = 4;
+        case '无人机'; code = 5;
+        case '民航'; code = 6;
+        case '运输机'; code = 7;
+        case '预警机'; code = 8;
+        otherwise; code = 0;
+    end
+end
+
+function code = affil_code_from_label(friendfoe, military)
+    ff = label_or_unknown(friendfoe);
+    mil = label_or_unknown(military);
+    if strcmp(ff, '敌方')
+        code = 1;
+    elseif strcmp(ff, '我方')
+        code = 2;
+    elseif strcmp(mil, '民用')
+        code = 3;
+    else
+        code = 0;
+    end
+end
+
+function conf = estimate_v31_confidence(recMid)
+    conf = 0.2;
+    fields = {'fusedTypeBPA', 'fusedFriendFoeBPA', 'fusedMilitaryBPA'};
+    vals = [];
+    for i = 1:numel(fields)
+        f = fields{i};
+        if isstruct(recMid) && isfield(recMid, f) && ~isempty(recMid.(f))
+            bpa = recMid.(f);
+            vals(end + 1) = max(bpa(1:end-1)); %#ok<AGROW>
+        end
+    end
+    if ~isempty(vals)
+        conf = mean(vals);
+    end
+    conf = max(0, min(1, conf));
+end
+
+function lvl = source_level(sensorData)
+    names = {sensorData.name};
+    if any(strcmp(names, 'adsb'))
+        lvl = 1;
+    elseif any(strcmp(names, 'iff'))
+        lvl = 2;
+    elseif any(strcmp(names, 'esm'))
+        lvl = 3;
+    else
+        lvl = 4;
+    end
+end
+
+function src = source_name(sensorData)
+    names = unique({sensorData.name}, 'stable');
+    src = strjoin(names, '+');
+    if isempty(src)
+        src = 'track';
+    end
+end
+
+function label = label_or_unknown(label_in)
+    if isempty(label_in)
+        label = '未知';
+    else
+        label = char(string(label_in));
+    end
 end

@@ -1,4 +1,4 @@
-function [tracks, identity, threat] = run_fusion(preprocessed, sim_config)
+function [tracks, identity, threat, diagnostics] = run_fusion(preprocessed, sim_config)
 % RUN_FUSION 多传感器数据融合主调用函数
 %
 % =========================================================================
@@ -114,6 +114,11 @@ function [tracks, identity, threat] = run_fusion(preprocessed, sim_config)
     tracks   = [];
     identity = [];
     threat   = [];
+    diagnostics = struct( ...
+        'platform_tracks', [], 'system_tracks', [], 'ground_tracks', [], ...
+        'timing', struct('platform_s', NaN, 'system_s', NaN, ...
+                         'identification_s', NaN, 'threat_s', NaN, ...
+                         'total_s', NaN));
 
     if isempty(preprocessed)
         return;
@@ -140,23 +145,35 @@ function [tracks, identity, threat] = run_fusion(preprocessed, sim_config)
 
     % --- 模块1: 平台内融合 ---
     % 将本机6种传感器量测融合为平台级航迹
+    total_timer = tic;
+    module_timer = tic;
     platform_tracks = run_platform_fusion(onboard_meas, ownship_state, sim_config);
+    diagnostics.timing.platform_s = toc(module_timer);
 
     % --- 模块2: 体系级融合 ---
     % 将本机平台航迹与地面雷达站量测融合为系统级航迹
+    module_timer = tic;
     [system_tracks, raw_gr_tracks] = run_system_fusion(platform_tracks, ground_radar_meas, sim_config);
+    diagnostics.timing.system_s = toc(module_timer);
 
     % --- 模块3: 综合识别 ---
     % 利用全传感器属性对系统级航迹进行多层级目标识别
+    module_timer = tic;
     identity = run_identification(system_tracks, preprocessed, sim_config);
+    diagnostics.timing.identification_s = toc(module_timer);
 
     % --- 模块4: 威胁评估 ---
     % 基于系统级航迹和识别结果计算各目标威胁等级
+    module_timer = tic;
     threat = run_threat_assessment(system_tracks, identity, ownship_state, sim_config);
+    diagnostics.timing.threat_s = toc(module_timer);
 
     % --- 输出兼容: 将体系级航迹作为 tracks 输出 ---
     % tracks 字段向下兼容旧调用方 (GUI, evaluate 等)
     tracks = system_tracks;
+    diagnostics.platform_tracks = platform_tracks;
+    diagnostics.system_tracks = system_tracks;
+    diagnostics.ground_tracks = raw_gr_tracks;
 
     % =====================================================================
     % [Phase C] 1Hz 三维空间全息快照静默落盘
@@ -268,5 +285,8 @@ function [tracks, identity, threat] = run_fusion(preprocessed, sim_config)
             threat(i).id       = tracks(i).id;
         end
     end
+
+    diagnostics.system_tracks = tracks;
+    diagnostics.timing.total_s = toc(total_timer);
 
 end
