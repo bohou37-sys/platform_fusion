@@ -28,6 +28,7 @@ function simulation_gui()
     app.targets = [];       % 目标struct数组
     app.target_count = 0;   % 目标计数器 (用于ID递增)
     app.sim_running = false;
+    app.close_requested = false;
     app.results = [];       % 仿真结果
 
     % 目标型号数据库
@@ -282,8 +283,9 @@ function simulation_gui()
     uibutton(btn_grid, 'Text', '删除', 'ButtonPushedFcn', @cb_remove_target);
     uibutton(btn_grid, 'Text', '更新', 'ButtonPushedFcn', @cb_update_target);
     app.h_scn_type = uidropdown(btn_grid, ...
-        'Items', {'随机场景', '20目标交叉'}, ...
-        'ItemsData', {'random_airspace', 'groups20_perpendicular'}, ...
+        'Items', {'随机场景', '20目标交叉', '20目标近距交叉', '20目标纯平行'}, ...
+        'ItemsData', {'random_airspace', 'groups20_perpendicular', ...
+        'groups20_crossing_close', 'groups20_parallel_separated'}, ...
         'Value', 'random_airspace', ...
         'Tooltip', '选择目标场景生成方式');
     uibutton(btn_grid, 'Text', '生成场景', 'ButtonPushedFcn', @cb_generate_random, ...
@@ -569,24 +571,19 @@ function simulation_gui()
     % =====================================================================
 
     function cb_close(~, ~) %#ok<DEFNU>
-        % 关闭窗口
+        % 运行时先请求停止，主循环完成当前步后安全销毁窗口。
         if ~gui_is_alive()
             return;
         end
         app_close = get(fig, 'UserData');
         if isfield(app_close, 'sim_running') && app_close.sim_running
-            prompt = '仿真正在运行，确认停止并退出?';
-        else
-            prompt = '确认退出仿真?';
-        end
-        selection = questdlg(prompt, '确认', '是', '否', '否');
-        if strcmp(selection, '是')
             app_close.sim_running = false;
+            app_close.close_requested = true;
             set(fig, 'UserData', app_close);
-            close_run_progress_dialog(app_close);
-            cb_playback_stop_timer();
-            delete(fig);
+            return;
         end
+        cb_playback_stop_timer();
+        delete(fig);
     end
 
     function cb_model_changed(~, ~)
@@ -728,7 +725,8 @@ function simulation_gui()
             n_tgt = app.scenario_cfg.n_targets;
         end
         n_tgt = round(n_tgt);
-        if strcmp(scenario_type, 'groups20_perpendicular')
+        if any(strcmp(scenario_type, {'groups20_perpendicular', ...
+                'groups20_crossing_close', 'groups20_parallel_separated'}))
             n_tgt = 20;
             set(app.h_scn_count, 'Value', '20');
         else
@@ -770,6 +768,13 @@ function simulation_gui()
                 opts.cross_time_s = sim_cfg_temp.t_total * 0.5;
                 [ownship_s, targets_s, ~] = scenario_crossing_groups20(sim_cfg_temp, opts);
                 scenario_msg = '20目标双组网格交叉场景';
+            case 'groups20_crossing_close'
+                opts.cross_time_s = sim_cfg_temp.t_total * 0.5;
+                [ownship_s, targets_s, ~] = scenario_crossing_close_groups20(sim_cfg_temp, opts);
+                scenario_msg = '20目标双组近距交叉场景';
+            case 'groups20_parallel_separated'
+                [ownship_s, targets_s, ~] = scenario_parallel_separated_groups20(sim_cfg_temp, opts);
+                scenario_msg = '20目标纯平行场景';
             otherwise
                 [ownship_s, targets_s, ~] = scenario_random_airspace(sim_cfg_temp, opts);
                 scenario_msg = '随机密集空域场景';
@@ -987,6 +992,7 @@ function simulation_gui()
         % 协作机载平台轨迹生成
         % 设置运行状态
         app.sim_running = true;
+        app.close_requested = false;
         set(app.h_run_btn, 'Enable', 'off');
         set(app.h_scene_only_btn, 'Enable', 'off');
         set(app.h_stop_btn, 'Enable', 'on');
@@ -994,6 +1000,7 @@ function simulation_gui()
         set(fig, 'UserData', app);
         run_timer = tic;
         window_closed = false;
+        stopped_by_user = false;
 
         try
             % ===== 1. 生成真相轨迹 =====
@@ -1035,7 +1042,8 @@ function simulation_gui()
                 end
                 app = get(fig, 'UserData');
                 if ~app.sim_running
-                    set_run_progress(app, (k - 1) / n_steps, '仿真已停止，正在汇总已完成步骤...');
+                    stopped_by_user = true;
+                    set_run_progress(app, (k - 1) / n_steps, '仿真已停止，正在退出当前运行...');
                     break;
                 end
 
@@ -1104,6 +1112,10 @@ function simulation_gui()
             end
 
             if window_closed || ~gui_is_alive()
+                return;
+            end
+            if stopped_by_user
+                finish_stopped_run(get(fig, 'UserData'));
                 return;
             end
             app = get(fig, 'UserData');
@@ -1278,7 +1290,7 @@ function simulation_gui()
                     app_data.h_progress_dialog.Message = status_text;
                 end
             end
-            drawnow limitrate;
+            drawnow;
         catch
             alive = false;
             return;
@@ -1316,6 +1328,26 @@ function simulation_gui()
         % 停止回放timer
         cb_playback_stop_timer();
         set(fig, 'UserData', app);
+    end
+
+    function finish_stopped_run(app_data)
+        % 停止时不处理不完整结果，也不初始化动画或评估窗口。
+        close_run_progress_dialog(app_data);
+        app_data.sim_running = false;
+        if isfield(app_data, 'close_requested') && app_data.close_requested
+            cb_playback_stop_timer();
+            if gui_is_alive()
+                delete(fig);
+            end
+            return;
+        end
+        if gui_is_alive()
+            set(app_data.h_run_btn, 'Enable', 'on');
+            set(app_data.h_scene_only_btn, 'Enable', 'on');
+            set(app_data.h_stop_btn, 'Enable', 'off');
+            set(app_data.h_progress, 'Text', '仿真已停止，未生成不完整结果');
+            set(fig, 'UserData', app_data);
+        end
     end
 
     function cb_clear_plot(~, ~)

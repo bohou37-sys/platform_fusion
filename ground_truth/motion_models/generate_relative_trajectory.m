@@ -34,6 +34,18 @@ function trajectory = generate_relative_trajectory(entity, ownship_traj, sim_con
                     - path.amplitude_m * wave;
                 east_rel_m = path.lane_offset_m;
                 vel_rel_ned = [-path.amplitude_m * wave_rate, 0, 0];
+            case 'eastbound_linear'
+                north_rel_m = path.center_n_m + path.lane_offset_m - ...
+                    path.own_speed_mps * (t - path.cross_time_s);
+                east_rel_m = path.longitudinal_offset_m + ...
+                    path.target_speed_mps * (t - path.cross_time_s);
+                vel_rel_ned = [-path.own_speed_mps, path.target_speed_mps, 0];
+            case 'northbound_linear'
+                north_rel_m = path.center_n_m + path.longitudinal_offset_m + ...
+                    (path.target_speed_mps - path.own_speed_mps) * ...
+                    (t - path.cross_time_s);
+                east_rel_m = path.lane_offset_m;
+                vel_rel_ned = [path.target_speed_mps - path.own_speed_mps, 0, 0];
             otherwise
                 error('未知相对轨迹方向: %s', path.direction);
         end
