@@ -982,6 +982,14 @@ draw_anim_frame(anim_data, frame_idx)
 - 逐帧关联统计图仅保留正确、错误、漏关联、已分配数量及累计正确率，不再叠加虚假航迹曲线。
 - 新增独立的 `fusion false track rate` 图：上半图显示逐帧虚假航迹数与已建立航迹数，下半图显示逐帧虚假航迹率，并在标题中标明累计“虚假航迹样本数 / 已建立航迹样本数”。
 
+## 33. 2026-07-23 运行时内存诊断
+
+- 新增 `evaluation/memory_snapshot.m`：安全读取 MATLAB 进程占用、可分配数组空间和物理内存信息；平台不支持 `memory` 时返回不可用状态，不中断仿真。
+- 新增 `memory_monitor_init/sample/should_sample/finalize`：默认每 100 帧记录一次真相生成、传感器、地面雷达、预处理、融合链与历史写入边界的进程内存，结果保存到 `results.memory_profile`。最终汇总 `ground_truth`、各类量测/航迹/识别/威胁/诊断历史的 `whos` 大小，用于定位持续驻留的数据结构。
+- 每次初始采样及每个采样帧均覆盖写入 `results/memory_diagnostics_latest.mat`。该文件仅含小型诊断记录；即使 MATLAB 因内存耗尽未生成完整结果，也可读取最后一次采样以查看故障前的进程内存和模块阶段。
+- `fusion/run_fusion.m` 在同一采样帧内额外记录平台内融合、体系级融合、综合识别和威胁评估四段的进程内存增量，并随 `diagnostics.memory` 写入历史；该数据用于归因模块边界，不表示 MATLAB 分配器可立即归还内存。
+- GUI“运行与回放”页新增“内存剖析”复选框，默认关闭。勾选后用 MATLAB `profile -memory on` 记录函数级 `PeakMem`、累计分配/释放与调用次数；仿真完成后“融合与评估结果”窗口新增“内存诊断”页，同时命令行输出进程基线/峰值、前三个常驻对象和前三个函数热点。函数级剖析会增加时间和内存，仅用于复现问题时启用。
+
 ## 32. 2026-07-21 ESM单方位与20目标网格场景
 
 - `esm_sensor.m` 的接口明确为 `az_emitter`：`meas_value` 与 `meas_cov` 均为一维方位角；真实俯仰角只参与ESM内部覆盖判定，不进入传输、关联或识别输入。平台量测适配文档同步改为 `azimuth1d`。

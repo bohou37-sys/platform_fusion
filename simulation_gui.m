@@ -71,6 +71,7 @@ function simulation_gui()
     app.h_progress_percent = [];
     app.h_progress_dialog = [];
     app.h_step_log = [];
+    app.h_memory_profile = [];
     app.h_show_ownship_track = [];
     app.h_show_enemy_tracks = [];
     app.h_show_friendly_tracks = [];
@@ -409,6 +410,9 @@ function simulation_gui()
     app.h_step_log = uicheckbox(run_grid, 'Text', '逐步输出到命令行', 'Value', false, ...
         'Tooltip', '每个仿真步输出检测数、模块输出和耗时；开启后会降低运行速度');
     app.h_step_log.Layout.Row = 2; app.h_step_log.Layout.Column = [2 3];
+    app.h_memory_profile = uicheckbox(run_grid, 'Text', '内存剖析', 'Value', false, ...
+        'Tooltip', '启用 MATLAB 函数级内存剖析，结果显示在融合与评估结果的“内存诊断”页；会增加运行时间和内存，仅用于定位问题');
+    app.h_memory_profile.Layout.Row = 2; app.h_memory_profile.Layout.Column = 4;
 
     % ----- 回放控制 -----
     pb_panel = uipanel(left_runtime_grid, 'Title', '回放控制', 'FontSize', 9, 'Scrollable', 'on');
@@ -934,6 +938,8 @@ function simulation_gui()
         sim_config.n_steps = round(t_total / dt_val);
         sim_config.rng_seed = seed;
         sim_config.verbose  = false;  % GUI模式关闭命令行输出
+        sim_config.memory_monitor.function_profile = ...
+            get(app.h_memory_profile, 'Value');
 
         rng(sim_config.rng_seed);
 
@@ -1001,6 +1007,9 @@ function simulation_gui()
         run_timer = tic;
         window_closed = false;
         stopped_by_user = false;
+        memory_monitor = memory_monitor_init(sim_config.memory_monitor);
+        function_memory_profile = memory_function_profile('start', ...
+            sim_config.memory_monitor.function_profile);
 
         try
             % ===== 1. 生成真相轨迹 =====
@@ -1011,6 +1020,9 @@ function simulation_gui()
             end
             ground_truth = run_ground_truth(ownship, app.targets, sim_config);
             sim_config.ground_truth_ref = ground_truth;
+            memory_monitor = memory_monitor_sample(memory_monitor, ...
+                '真相轨迹生成', 0, 0);
+            memory_monitor_save_checkpoint(memory_monitor, sim_config.results_dir);
 
             % ===== 2. 仿真主循环 =====
             n_steps = sim_config.n_steps;
@@ -1028,6 +1040,9 @@ function simulation_gui()
                 results.run_mode = 'full_pipeline';
             end
             results.fusion_skipped = scene_only;
+            memory_monitor = memory_monitor_sample(memory_monitor, ...
+                '结果历史预分配', 0, 0);
+            memory_monitor_save_checkpoint(memory_monitor, sim_config.results_dir);
 
             % 首次运行体系级融合时重置 persistent 状态
             if ~scene_only
@@ -1048,6 +1063,11 @@ function simulation_gui()
                 end
 
                 t = k * sim_config.dt;
+                sample_memory = memory_monitor_should_sample(memory_monitor, k);
+                if sample_memory
+                    memory_monitor = memory_monitor_sample(memory_monitor, ...
+                        '帧开始', k, t);
+                end
 
                 % 本机状态
                 ownship_state = struct();
@@ -1061,10 +1081,18 @@ function simulation_gui()
 
                 % 传感器仿真 (机载)
                 all_sensor_meas = run_sensor_models(ground_truth, ownship_state, sensor_config, t, k);
+                if sample_memory
+                    memory_monitor = memory_monitor_sample(memory_monitor, ...
+                        '机载传感器', k, t);
+                end
 
                 % 地面固定雷达
                 ground_meas = run_ground_radar_models(ground_truth, sim_config, t, k);
                 results.ground_radar_meas_history{k} = ground_meas;
+                if sample_memory
+                    memory_monitor = memory_monitor_sample(memory_monitor, ...
+                        '地面雷达', k, t);
+                end
 
                 % 汇总所有量测
                 if ~isempty(ground_meas)
@@ -1081,6 +1109,10 @@ function simulation_gui()
                 else
                     % 第3层 数据预处理和第4层完整融合链
                     preprocessed = run_preprocessing(all_sensor_meas, ownship_state, sim_config);
+                    if sample_memory
+                        memory_monitor = memory_monitor_sample(memory_monitor, ...
+                            '预处理', k, t);
+                    end
                     [tracks, identity, threat, diagnostics] = run_fusion(preprocessed, sim_config);
                     sim_config.reset_tracks = false;  % 仅首步重置, 后续保持状态
                     results.fusion_tracks_history{k} = tracks;
@@ -1088,6 +1120,10 @@ function simulation_gui()
                     results.fusion_identity_history{k} = identity;
                     results.fusion_threat_history{k} = threat;
                     results.fusion_diagnostics_history{k} = diagnostics;
+                    if sample_memory
+                        memory_monitor = memory_monitor_sample(memory_monitor, ...
+                            '融合识别威胁链', k, t);
+                    end
 
                     platform_ms = diagnostics.timing.platform_s * 1000;
                     system_ms = diagnostics.timing.system_s * 1000;
@@ -1102,6 +1138,11 @@ function simulation_gui()
                         numel(identity), numel(threat), platform_ms, system_ms, ...
                         identification_ms, threat_ms, step_ms, toc(run_timer));
                 end
+                if sample_memory
+                    memory_monitor = memory_monitor_sample(memory_monitor, ...
+                        '帧结果历史写入', k, t);
+                    memory_monitor_save_checkpoint(memory_monitor, sim_config.results_dir);
+                end
                 if step_log_enabled(app)
                     fprintf('[仿真步骤] %s\n', progress_text);
                 end
@@ -1112,9 +1153,11 @@ function simulation_gui()
             end
 
             if window_closed || ~gui_is_alive()
+                memory_function_profile('stop', function_memory_profile);
                 return;
             end
             if stopped_by_user
+                memory_function_profile('stop', function_memory_profile);
                 finish_stopped_run(get(fig, 'UserData'));
                 return;
             end
@@ -1132,6 +1175,23 @@ function simulation_gui()
                 results.fusion_metrics = compute_fusion_metrics(ground_truth, results.fusion_tracks_history, sim_config);
                 results.pipeline_metrics = compute_pipeline_metrics(ground_truth, results);
             end
+            memory_monitor = memory_monitor_sample(memory_monitor, ...
+                '性能指标计算', n_steps, sim_config.t_total);
+            function_memory_profile = memory_function_profile('stop', ...
+                function_memory_profile);
+            memory_named_values = struct( ...
+                'ground_truth', ground_truth, ...
+                'sensor_meas_history', results.sensor_meas_history, ...
+                'ground_radar_meas_history', results.ground_radar_meas_history, ...
+                'platform_tracks_history', results.platform_tracks_history, ...
+                'system_tracks_history', results.fusion_tracks_history, ...
+                'identity_history', results.fusion_identity_history, ...
+                'threat_history', results.fusion_threat_history, ...
+                'fusion_diagnostics_history', results.fusion_diagnostics_history);
+            results.memory_profile = memory_monitor_finalize(memory_monitor, ...
+                memory_named_values, results.fusion_diagnostics_history, ...
+                function_memory_profile);
+            print_memory_profile_summary(results.memory_profile);
             app.results = results;
             set(fig, 'UserData', app);
 
@@ -1200,6 +1260,7 @@ function simulation_gui()
             end
 
         catch me
+            memory_function_profile('stop', function_memory_profile);
             % 构建包含完整调用栈的详细错误信息
             stack_info = '';
             for err_si = 1:min(length(me.stack), 8)
@@ -1424,9 +1485,10 @@ function simulation_gui()
         cfg.save_time = datestr(now, 'yyyy-mm-dd HH:MM:SS');
 
         % 仿真参数
-    cfg.sim_time  = get(app.h_sim_time, 'Value');
-    cfg.sim_dt    = get(app.h_sim_dt, 'Value');
-    cfg.rng_seed  = get(app.h_rng_seed, 'Value');
+        cfg.sim_time  = get(app.h_sim_time, 'Value');
+        cfg.sim_dt    = get(app.h_sim_dt, 'Value');
+        cfg.rng_seed  = get(app.h_rng_seed, 'Value');
+        cfg.memory_profile = get(app.h_memory_profile, 'Value');
 
         % 本机参数
     cfg.own_lat   = get(app.h_own_lat, 'Value');
@@ -1538,6 +1600,7 @@ function simulation_gui()
     if isfield(cfg, 'sim_time'), set(app.h_sim_time, 'Value', to_str(cfg.sim_time)); end
     if isfield(cfg, 'sim_dt'),   set(app.h_sim_dt, 'Value', to_str(cfg.sim_dt)); end
     if isfield(cfg, 'rng_seed'), set(app.h_rng_seed, 'Value', to_str(cfg.rng_seed)); end
+    if isfield(cfg, 'memory_profile'), set(app.h_memory_profile, 'Value', logical(cfg.memory_profile)); end
 
         % 恢复本机参数
     if isfield(cfg, 'own_lat'),  set(app.h_own_lat, 'Value', to_str(cfg.own_lat)); end
@@ -2581,6 +2644,9 @@ function simulation_gui()
             metrics.identification, metrics.timing.identification_s));
         add_stage_tab(tabs, '威胁评估', threat_metric_rows( ...
             metrics.threat, metrics.timing.threat_s));
+        if isfield(results, 'memory_profile') && isstruct(results.memory_profile)
+            add_stage_tab(tabs, '内存诊断', memory_metric_rows(results.memory_profile));
+        end
 
         app_data.h_eval_fig = eval_fig;
     end
@@ -2639,6 +2705,84 @@ function simulation_gui()
             '平均耗时 (ms)', metric_text(timing.mean_ms, '%.2f'); ...
             'P95耗时 (ms)', metric_text(timing.p95_ms, '%.2f'); ...
             '最大耗时 (ms)', metric_text(timing.max_ms, '%.2f')};
+    end
+
+    function rows = memory_metric_rows(report)
+        baseline_mb = memory_bytes_to_mb(field_or(report, 'baseline', struct()), 'matlab_bytes');
+        peak_mb = memory_bytes_to_mb(field_or(report, 'peak', struct()), 'matlab_bytes');
+        rows = { ...
+            '说明', '进程级数据用于定位持续累积；函数级数据用于定位函数热点。函数级剖析会增加运行开销'; ...
+            '采样间隔 (帧)', metric_text(field_or(report, 'sample_stride', NaN), '%.0f'); ...
+            'MATLAB 进程基线 (MB)', metric_text(baseline_mb, '%.1f'); ...
+            'MATLAB 进程峰值 (MB)', metric_text(peak_mb, '%.1f'); ...
+            '进程峰值增长 (MB)', metric_text(peak_mb - baseline_mb, '%.1f')};
+
+        retained = field_or(report, 'retained_objects', []);
+        for idx = 1:min(8, numel(retained))
+            rows(end + 1, :) = {sprintf('保留对象 #%d: %s', idx, retained(idx).name), ...
+                metric_text(retained(idx).mb, '%.2f MB')}; %#ok<AGROW>
+        end
+
+        modules = field_or(report, 'fusion_modules', []);
+        for idx = 1:numel(modules)
+            if modules(idx).samples > 0
+                rows(end + 1, :) = {sprintf('融合模块: %s', modules(idx).name), ...
+                    sprintf('单次峰值增量 %s MB；采样后进程峰值 %s MB', ...
+                    metric_text(modules(idx).max_delta_mb, '%.2f'), ...
+                    metric_text(modules(idx).max_process_mb, '%.1f'))}; %#ok<AGROW>
+            end
+        end
+
+        function_profile = field_or(report, 'function_profile', struct());
+        if isfield(function_profile, 'enabled') && function_profile.enabled
+            rows(end + 1, :) = {'函数级内存剖析', '已启用；以下为 PeakMem/累计分配最大的函数'}; %#ok<AGROW>
+            entries = field_or(function_profile, 'entries', []);
+            for idx = 1:min(10, numel(entries))
+                rows(end + 1, :) = {sprintf('函数热点 #%d: %s', idx, entries(idx).function_name), ...
+                    sprintf('峰值 %.2f MB，累计分配 %.2f MB，调用 %d 次\n%s', ...
+                    entries(idx).peak_mb, entries(idx).allocated_mb, ...
+                    entries(idx).calls, entries(idx).file_name)}; %#ok<AGROW>
+            end
+        elseif isfield(function_profile, 'reason') && ~isempty(function_profile.reason)
+            rows(end + 1, :) = {'函数级内存剖析', function_profile.reason}; %#ok<AGROW>
+        end
+    end
+
+    function print_memory_profile_summary(report)
+        if ~isstruct(report) || ~isfield(report, 'baseline') || ~isfield(report, 'peak')
+            return;
+        end
+        baseline_mb = memory_bytes_to_mb(report.baseline, 'matlab_bytes');
+        peak_mb = memory_bytes_to_mb(report.peak, 'matlab_bytes');
+        fprintf('[内存诊断] MATLAB进程: 基线=%.1f MB, 峰值=%.1f MB, 增长=%.1f MB\n', ...
+            baseline_mb, peak_mb, peak_mb - baseline_mb);
+        retained = field_or(report, 'retained_objects', []);
+        for idx = 1:min(3, numel(retained))
+            fprintf('[内存诊断] 保留对象 #%d: %s = %.2f MB\n', ...
+                idx, retained(idx).name, retained(idx).mb);
+        end
+        function_profile = field_or(report, 'function_profile', struct());
+        entries = field_or(function_profile, 'entries', []);
+        for idx = 1:min(3, numel(entries))
+            fprintf('[内存诊断] 函数热点 #%d: %s, Peak=%.2f MB, Alloc=%.2f MB\n', ...
+                idx, entries(idx).function_name, entries(idx).peak_mb, ...
+                entries(idx).allocated_mb);
+        end
+    end
+
+    function mb = memory_bytes_to_mb(data, field_name)
+        mb = NaN;
+        if isstruct(data) && isfield(data, field_name) && ...
+                isfinite(data.(field_name))
+            mb = double(data.(field_name)) / 1024 / 1024;
+        end
+    end
+
+    function value = field_or(data, field_name, default_value)
+        value = default_value;
+        if isstruct(data) && isfield(data, field_name) && ~isempty(data.(field_name))
+            value = data.(field_name);
+        end
     end
 
     function text_value = metric_text(value, format_spec)

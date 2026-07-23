@@ -118,7 +118,8 @@ function [tracks, identity, threat, diagnostics] = run_fusion(preprocessed, sim_
         'platform_tracks', [], 'system_tracks', [], 'ground_tracks', [], ...
         'timing', struct('platform_s', NaN, 'system_s', NaN, ...
                          'identification_s', NaN, 'threat_s', NaN, ...
-                         'total_s', NaN));
+                         'total_s', NaN), ...
+        'memory', empty_fusion_memory_diagnostics());
 
     if isempty(preprocessed)
         return;
@@ -146,27 +147,47 @@ function [tracks, identity, threat, diagnostics] = run_fusion(preprocessed, sim_
     % --- 模块1: 平台内融合 ---
     % 将本机6种传感器量测融合为平台级航迹
     total_timer = tic;
+    sample_memory = fusion_memory_sample_due(sim_config, ownship_state);
+    if sample_memory
+        fusion_memory_before = memory_snapshot();
+    end
     module_timer = tic;
     platform_tracks = run_platform_fusion(onboard_meas, ownship_state, sim_config);
     diagnostics.timing.platform_s = toc(module_timer);
+    if sample_memory
+        fusion_memory_after_platform = memory_snapshot();
+    end
 
     % --- 模块2: 体系级融合 ---
     % 将本机平台航迹与地面雷达站量测融合为系统级航迹
     module_timer = tic;
     [system_tracks, raw_gr_tracks] = run_system_fusion(platform_tracks, ground_radar_meas, sim_config);
     diagnostics.timing.system_s = toc(module_timer);
+    if sample_memory
+        fusion_memory_after_system = memory_snapshot();
+    end
 
     % --- 模块3: 综合识别 ---
     % 利用全传感器属性对系统级航迹进行多层级目标识别
     module_timer = tic;
     identity = run_identification(system_tracks, preprocessed, sim_config);
     diagnostics.timing.identification_s = toc(module_timer);
+    if sample_memory
+        fusion_memory_after_identification = memory_snapshot();
+    end
 
     % --- 模块4: 威胁评估 ---
     % 基于系统级航迹和识别结果计算各目标威胁等级
     module_timer = tic;
     threat = run_threat_assessment(system_tracks, identity, ownship_state, sim_config);
     diagnostics.timing.threat_s = toc(module_timer);
+    if sample_memory
+        fusion_memory_after_threat = memory_snapshot();
+        diagnostics.memory = build_fusion_memory_diagnostics( ...
+            fusion_memory_before, fusion_memory_after_platform, ...
+            fusion_memory_after_system, fusion_memory_after_identification, ...
+            fusion_memory_after_threat);
+    end
 
     % --- 输出兼容: 将体系级航迹作为 tracks 输出 ---
     % tracks 字段向下兼容旧调用方 (GUI, evaluate 等)
@@ -289,4 +310,67 @@ function [tracks, identity, threat, diagnostics] = run_fusion(preprocessed, sim_
     diagnostics.system_tracks = tracks;
     diagnostics.timing.total_s = toc(total_timer);
 
+end
+
+function memory_info = empty_fusion_memory_diagnostics()
+    memory_info = struct( ...
+        'sampled', false, ...
+        'baseline_mb', NaN, ...
+        'platform_delta_mb', NaN, ...
+        'system_delta_mb', NaN, ...
+        'identification_delta_mb', NaN, ...
+        'threat_delta_mb', NaN, ...
+        'after_platform_mb', NaN, ...
+        'after_system_mb', NaN, ...
+        'after_identification_mb', NaN, ...
+        'after_threat_mb', NaN);
+end
+
+function should_sample = fusion_memory_sample_due(sim_config, ownship_state)
+    should_sample = false;
+    if ~isstruct(sim_config) || ~isfield(sim_config, 'memory_monitor') || ...
+            ~isstruct(sim_config.memory_monitor) || ...
+            ~isfield(sim_config.memory_monitor, 'enabled') || ...
+            ~sim_config.memory_monitor.enabled
+        return;
+    end
+    step = field_or(ownship_state, 'step', 0);
+    stride = field_or(sim_config.memory_monitor, 'sample_stride', 100);
+    if ~isfinite(step) || ~isfinite(stride) || step < 1
+        return;
+    end
+    stride = max(1, round(stride));
+    should_sample = step == 1 || mod(step - 1, stride) == 0;
+end
+
+function memory_info = build_fusion_memory_diagnostics(before, platform, system, identification, threat)
+    memory_info = empty_fusion_memory_diagnostics();
+    memory_info.sampled = before.available && platform.available && ...
+        system.available && identification.available && threat.available;
+    memory_info.baseline_mb = bytes_to_mb(before.matlab_bytes);
+    memory_info.after_platform_mb = bytes_to_mb(platform.matlab_bytes);
+    memory_info.after_system_mb = bytes_to_mb(system.matlab_bytes);
+    memory_info.after_identification_mb = bytes_to_mb(identification.matlab_bytes);
+    memory_info.after_threat_mb = bytes_to_mb(threat.matlab_bytes);
+    memory_info.platform_delta_mb = memory_info.after_platform_mb - memory_info.baseline_mb;
+    memory_info.system_delta_mb = memory_info.after_system_mb - memory_info.after_platform_mb;
+    memory_info.identification_delta_mb = memory_info.after_identification_mb - ...
+        memory_info.after_system_mb;
+    memory_info.threat_delta_mb = memory_info.after_threat_mb - ...
+        memory_info.after_identification_mb;
+end
+
+function value = field_or(data, field_name, default_value)
+    value = default_value;
+    if isstruct(data) && isfield(data, field_name) && ~isempty(data.(field_name))
+        value = data.(field_name);
+    end
+end
+
+function mb = bytes_to_mb(bytes)
+    if isempty(bytes) || ~isfinite(bytes)
+        mb = NaN;
+    else
+        mb = double(bytes) / 1024 / 1024;
+    end
 end
