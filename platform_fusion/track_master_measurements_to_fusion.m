@@ -1,6 +1,8 @@
 function [measurements, stats] = track_master_measurements_to_fusion( ...
     allSensorMeas, context)
 %TRACK_MASTER_MEASUREMENTS_TO_FUSION 在不读取真值的条件下转换一帧实时量测。
+% detection.local_track_id 原样写入 measurement.trackId，不读取 target_id_true。
+% 前者是来源本地批号，后者仅用于离线评估。
 template = native_measurement_template();
 measurements = repmat(template, 0, 1);
 stats = struct('totalDetections', 0, 'converted', 0, 'skipped', 0, ...
@@ -57,6 +59,8 @@ end
 measurement.sensorId = sensorId;
 measurement.time = field_or(sensorMeas, 'time', field_or(context, 'time', 0));
 measurement.truthId = 0;
+% 不同 sensorId 的相同本地批号不表示同一目标。
+measurement.trackId = local_track_id_from_detection(detection);
 measurement.quality = default_quality(sensorId);
 attributes = field_or(detection, 'attributes', struct());
 measurement.reportedAttributes = attributes;
@@ -143,6 +147,17 @@ switch lower(string(field_or(sensorMeas, 'sensor_type', '')))
     otherwise
         sensorId = 0;
         supported = false;
+end
+end
+
+function track_id = local_track_id_from_detection(detection)
+% 只接收正整数本地批号；缺失或非法时取0，以兼容旧输入数据。
+track_id = field_or(detection, 'local_track_id', 0);
+if ~isnumeric(track_id) || ~isscalar(track_id) || ...
+        ~isfinite(track_id) || track_id <= 0
+    track_id = 0;
+else
+    track_id = round(track_id);
 end
 end
 

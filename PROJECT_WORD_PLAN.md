@@ -243,6 +243,8 @@ sensor_meas.n_detections = N;      % updated=true 时表示本次采样检测数
 sensor_meas.detections = struct;   % 检测明细
 ```
 
+每个 `detections(d)` 还携带 `local_track_id`（传感器本地批号）。它是各传感器完成内部起批后的业务输入，不是评估真值：每个传感器在首次检测到目标时分配下一个本地批号，后续即使漏测、停更或目标重新出现，仍保持同一批号；不同传感器拥有独立编号空间，数值由各自首次发现顺序决定，因此可以不同。例如某目标可被上报为 `radar=1/eoir=9/esm=22/iff=3/adsb=1/tcas=11`。传感器本步未更新或未检测到目标时不产生该项。预处理层原样透传，平台融合量测适配器将其写入原生量测 `trackId`，仅在对应传感器内部的跨帧连续性关联中使用；跨传感器融合仍以量测几何、协方差和属性为准。
+
 `updated` 的意义：
 
 | `updated` | `n_detections` | 含义 |
@@ -361,7 +363,8 @@ sensor_meas.status
 每个检测项统一采用：
 
 ```matlab
-detections(d).target_id       % 仿真真值目标ID，正式算法可不用
+detections(d).target_id_true  % 仿真真值目标ID，仅离线评估使用
+detections(d).local_track_id  % 传感器本地批号，正式平台融合输入
 detections(d).meas_type       % 量测类型
 detections(d).meas_value      % 量测向量
 detections(d).meas_cov        % 量测协方差
@@ -477,7 +480,7 @@ platform_tracks = run_platform_fusion(onboard_meas, ownship_state, sim_config)
 
 | 输入 | 类型 | 说明 |
 |---|---|---|
-| `onboard_meas` | struct数组 | 本机6类传感器量测 |
+| `onboard_meas` | struct数组 | 本机6类传感器量测；每个检测项必须含稳定的 `local_track_id` |
 | `ownship_state` | struct | 本机当前状态 |
 | `sim_config` | struct | 仿真配置 |
 
@@ -492,7 +495,7 @@ platform_tracks = run_platform_fusion(onboard_meas, ownship_state, sim_config)
 | `.source` | 来源标记 |
 | `.sensor_attrs` | ADS-B/ADI/ESM等属性汇总 |
 
-当前实现已接入 `platform_fusion/` 在线原生量测融合链：跨帧维护独立会话，六类机载传感器保留各自 `z/R` 维度执行 MDA 关联、批量 EKF 更新、低维量测缓存及航迹起始/确认/滑行/删除。接口会主动排除 `ground_radar`，且不读取 `ground_truth_ref`。`sensor_attrs` 保存雷达、EOIR、ESM、ADI、TCAS、ADS-B 的已关联报告属性。`target_id_true` 在融合完成后由 `rawTruthId → assignedTrackId` 累计投票得到，只用于仿真评估和显示。
+当前实现已接入 `platform_fusion/` 在线原生量测融合链：跨帧维护独立会话，六类机载传感器保留各自 `z/R` 维度执行 MDA 关联、批量 EKF 更新、低维量测缓存及航迹起始/确认/滑行/删除。接口会主动排除 `ground_radar`，且不读取 `ground_truth_ref`。`local_track_id` 会被适配为原生量测 `trackId`，供同一传感器内的跨帧连续性约束使用；不同传感器的同值批号不表示同一目标。`sensor_attrs` 保存雷达、EOIR、ESM、ADI、TCAS、ADS-B 的已关联报告属性。`target_id_true` 在融合完成后由 `rawTruthId → assignedTrackId` 累计投票得到，只用于仿真评估和显示。
 
 ### 7.6 `run_system_fusion`
 

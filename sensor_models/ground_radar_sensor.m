@@ -72,6 +72,9 @@ function sensor_meas = ground_radar_sensor(ground_truth, radar_site, t, k)
 
         det_count = det_count + 1;
         sensor_meas.detections(det_count).target_id_true = ground_truth.target_info(i).id;
+        sensor_meas.detections(det_count).local_track_id = ...
+            sensor_local_track_id(ground_truth, sensor_meas.sensor_type, ...
+            ground_truth.target_info(i).id);
         sensor_meas.detections(det_count).meas_value     = [range_meas, az_meas, el_meas, rdot_meas];
         sensor_meas.detections(det_count).meas_cov       = meas_cov;
         sensor_meas.detections(det_count).meas_type      = 'range_az_el_rdot';

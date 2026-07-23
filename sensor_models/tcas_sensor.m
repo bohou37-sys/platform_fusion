@@ -104,6 +104,9 @@ function sensor_meas = tcas_sensor(ground_truth, ownship_state, tcas_params, t, 
 
         det_count = det_count + 1;
         sensor_meas.detections(det_count).target_id_true = ground_truth.target_info(i).id;
+        sensor_meas.detections(det_count).local_track_id = ...
+            sensor_local_track_id(ground_truth, sensor_meas.sensor_type, ...
+            ground_truth.target_info(i).id);
         sensor_meas.detections(det_count).meas_value     = [range_meas, alt_meas, bearing_meas];
         sensor_meas.detections(det_count).meas_cov       = meas_cov;
         sensor_meas.detections(det_count).meas_type      = 'range_alt_bearing';

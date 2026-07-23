@@ -89,12 +89,14 @@ if trackNumberBeforeInitiation > 0 && measurementNumber > 0
                 trackBank(trackIndex).associationHistory, sensorNumber, ...
                 1, config.windowLength);
         end
-        % 原始非协作量测没有持久局部航迹号，只有传感器实际上报的
-        % targetIdentifier可用于时间连续性，禁止使用仿真truthId。
+        % local trackId 是传感器已经完成内部关联后上报的本地批号，
+        % 仅在同一 sensorId 内参与跨帧连续性，不使用仿真 truthId。
+        % trackId 是传感器本地批号。MHT同时传入 sensorId，因此历史窗口
+        % 绝不会跨传感器比较来源批号。
         reportIdentifier = zeros(1, measurementNumber);
         for measurementIndex = 1:measurementNumber
             reportIdentifier(measurementIndex) = ...
-                measurements(measurementIndex).targetIdentifier;
+                measurements(measurementIndex).trackId;
         end
         [associationWeight, hardTarget, associationHistory] = ...
             associate_mht_window_simple(costMatrix, sensorId, ...
@@ -1274,7 +1276,11 @@ end
 track.quality = max(track.quality, measurement.quality);
 sensorId = measurement.sensorId;
 if sensorId <= numel(track.sourceTrackId)
-    if measurement.targetIdentifier > 0
+    if measurement.trackId > 0
+        % 保存该来源的最新本地批号，供后续帧连续性与来源追溯使用。
+        % ADS-B ICAO 仍独立保存在 targetIdentifier。
+        track.sourceTrackId(sensorId) = measurement.trackId;
+    elseif measurement.targetIdentifier > 0
         track.sourceTrackId(sensorId) = measurement.targetIdentifier;
     else
         track.sourceTrackId(sensorId) = 1;

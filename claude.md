@@ -252,7 +252,7 @@ track/
 | `ownship` | 本机状态 | `pos_ecef, vel_ecef, attitude, sensors` |
 | `target(i)` | 第i个目标 | `id, type, affiliation, pos_ecef, vel_ecef, acc_ecef, rcs, has_iff, has_adsb, is_emitter, motion_model, waypoints` |
 | `ground_truth` | 真相数据 | `ownship_traj, target_traj(i).pos(:,k), timestamps` |
-| `sensor_meas(j)` | 第j个传感器的量测 | `sensor_id, sensor_type, time, meas_type, meas_value, meas_cov, target_id_true` |
+| `sensor_meas(j)` | 第j个传感器的量测 | `sensor_id, sensor_type, time, updated, detections(d).local_track_id, meas_type, meas_value, meas_cov, target_id_true` |
 | `preprocessed_meas` | 预处理后量测 | `time_aligned, pos_unified, cov_unified, sensor_id` |
 | `track(k)` | 第k条航迹 | `track_id, state, cov, sensor_list, status, identity, threat_level` |
 
@@ -343,6 +343,7 @@ sensor_meas.updated        = true;            % 本步是否到达该传感器�
                                                % false时n_detections恒为0, 表示"未采样"而非"采样到0个目标"
 sensor_meas.n_detections   = N;               % 检测到的目标数 (仅updated=true时有意义)
 sensor_meas.detections(d).target_id_true = id; % 真实目标ID (仿真用)
+sensor_meas.detections(d).local_track_id = N;  % 传感器内部批号，平台融合输入
 sensor_meas.detections(d).meas_value = [...];  % 量测值
 sensor_meas.detections(d).meas_cov   = [...];  % 量测协方差
 sensor_meas.detections(d).meas_type  = 'range_az_el_rdot'; % 量测类型
@@ -925,6 +926,7 @@ draw_anim_frame(anim_data, frame_idx)
 ## 23. 2026-07-17 正式平台级融合接口
 
 - `fusion/run_platform_fusion.m` 已按正式方案实现 `platform_tracks = run_platform_fusion(onboard_meas, ownship_state, sim_config)`，用持久在线会话调用 `platform_fusion/` 原生量测融合核心，彻底移除真值加80m噪声的占位航迹。
+- 所有传感器检测项新增 `local_track_id`：它模拟传感器内部已正确完成起批的本地航迹号。每个传感器首次检测到目标时独立分配下一个批号，后续即使漏测或重新出现仍保持不变；不同传感器因数据率、覆盖范围和首次发现顺序不同可得到不同数值，例如同一目标可为 `[radar=1,eoir=9,esm=22,iff=3,adsb=1,tcas=11]`。预处理原样透传，`track_master_measurements_to_fusion` 写入原生量测 `trackId`；滑窗关联只在同一传感器内使用该本地批号，绝不以它跨传感器直接等同目标，也不使用 `target_id_true` 做融合决策。
 - 接口边界只接收本机 `radar/eoir/esm/iff/adsb/tcas` 六类量测，主动排除 `ground_radar`；空量测帧仍执行预测和航迹滑行，不会提前清空已有航迹。
 - 平台航迹统一输出 `id/time/pos_ecef/vel_ecef/cov/status/source/sensor_attrs/target_id_true`；`sensor_attrs` 按航迹保存雷达、EOIR、ESM、ADI、TCAS、ADS-B已关联报告属性，状态支持 `tentative/confirmed/coasting`。
 - `platform_fusion/run_platform_fusion_adapter.m` 为GUI适配层：调用正式平台接口，只向GUI发布 `confirmed/coasting` 航迹，并由平台航迹属性生成识别输入后继续威胁评估。

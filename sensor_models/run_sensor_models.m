@@ -21,6 +21,11 @@ function all_sensor_meas = run_sensor_models(ground_truth, ownship_state, sensor
                              'updated',{},'n_detections',{},'detections',{});
     idx = 0;
 
+    % 每次新仿真从空的传感器本地批号表开始；后续采样帧持续复用该表。
+    if k == 1
+        sensor_local_track_id(ground_truth, '__reset__', 0);
+    end
+
     for j = 1:n_sensors
         sensor_type = sensor_list{j};
 

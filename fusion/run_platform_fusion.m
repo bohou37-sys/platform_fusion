@@ -10,6 +10,9 @@ function platform_tracks = run_platform_fusion(onboard_meas, ownship_state, sim_
 %   status 取 tentative / confirmed / coasting。
 %   target_id_true仅供仿真评估，不参与关联、滤波或航迹管理。
 
+% local_track_id 是传感器完成内部正确起批后上报的本地批号。
+% 它仅在同一传感器类型内有效，不同传感器的相同数值不能视为同一目标。
+% target_id_true 仅供评估，绝不进入融合决策。
 persistent platform_session platform_session_key
 persistent truth_vote_track_id truth_vote_target_id truth_vote_count
 
