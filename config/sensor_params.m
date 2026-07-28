@@ -31,11 +31,11 @@ function params = sensor_params()
     params.radar.pulse_width     = 1e-6;       % 脉冲宽度 (s)
     params.radar.prf             = 2000;       % 脉冲重复频率 (Hz)
     params.radar.noise_figure    = 4;          % 接收机噪声系数 (dB)
-    % --- 作用参数 (甲方联调口径：5m^2 基准目标探测150km；仍保留RCS四次方根缩放) ---
-    params.radar.ref_range       = 150e3;      % 基准探测距离 (m) @ ref_rcs        作用参数
+    % --- 作用参数 (5m^2 基准目标探测20km；仍保留RCS四次方根缩放) ---
+    params.radar.ref_range       = 20e3;       % 基准探测距离 (m) @ ref_rcs        作用参数
     params.radar.ref_rcs         = 5;          % 基准RCS (m^2)                     作用参数
     params.radar.range_rcs_exp   = 0.25;       % RCS-距离指数 (雷达方程四次方根)   作用参数
-    params.radar.max_range       = 150e3;      % 探测距离硬上限 (m)                作用参数
+    params.radar.max_range       = 20e3;       % 探测距离硬上限 (m)                作用参数
     params.radar.range_resolution= 50;         % 距离分辨率 (m, v2文档50m)         作用参数
     params.radar.az_mode         = 'front';    % 方位覆盖模式: 前方扇区            作用参数
     params.radar.az_halfwidth_deg= 92;         % 前方半张角 (deg, 规范±90°)        作用参数
@@ -78,10 +78,10 @@ function params = sensor_params()
     params.eoir.fov_narrow       = 3;          % 窄角视场角 (deg)
     params.eoir.ifov             = 0.1;        % 瞬时视场角 (mrad)
     params.eoir.band             = 'MWIR';     % 工作波段
-    % 甲方联调口径：三种天气均按150km覆盖，以隔离融合链路调试与气象衰减影响。
-    params.eoir.max_range_clear  = 150e3;      % 晴天最大距离 (m)                  作用参数
-    params.eoir.max_range_haze   = 150e3;      % 薄雾最大距离 (m)                  作用参数
-    params.eoir.max_range_rain   = 150e3;      % 小雨最大距离 (m)                  作用参数
+    % 仿真统一按80km作用距离，避免天气分支改变当前联调场景的量程。
+    params.eoir.max_range_clear  = 80e3;       % 晴天最大距离 (m)                  作用参数
+    params.eoir.max_range_haze   = 80e3;       % 薄雾最大距离 (m)                  作用参数
+    params.eoir.max_range_rain   = 80e3;       % 小雨最大距离 (m)                  作用参数
     params.eoir.az_mode          = 'omni';     % 方位全向                          作用参数
     params.eoir.scan_az_range    = [0, 360];   % 方位覆盖 (deg)                    作用参数
     params.eoir.scan_el_range    = [-90, 60];  % 俯仰覆盖 (deg, 规范-90~+60)       作用参数

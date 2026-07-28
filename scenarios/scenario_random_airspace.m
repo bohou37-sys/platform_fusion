@@ -27,7 +27,7 @@ function [ownship, targets, sensor_config] = scenario_random_airspace(sim_config
     end
 
     % ===== 读取默认参数 (sim_config.scenario → opts 覆盖) =====
-    scfg = struct('n_targets', 100, 'max_range_m', 80e3, 'min_range_m', 5e3, ...
+    scfg = struct('n_targets', 100, 'max_range_m', 80e3, 'min_range_m', 1e3, ...
                   'range_resolution', 50, 'min_approach_distance', 20, ...
                   'parallel_gap_factor', 1.0);
     if isfield(sim_config, 'scenario') && isstruct(sim_config.scenario)
@@ -37,7 +37,7 @@ function [ownship, targets, sensor_config] = scenario_random_airspace(sim_config
 
     n_targets   = max(1, round(getfield_default(scfg, 'n_targets', 100)));
     max_range_m = getfield_default(scfg, 'max_range_m', 80e3);
-    min_range_m = getfield_default(scfg, 'min_range_m', 5e3);
+    min_range_m = getfield_default(scfg, 'min_range_m', 1e3);
     min_approach = getfield_default(scfg, 'min_approach_distance', 20);
     gap_factor   = getfield_default(scfg, 'parallel_gap_factor', 1.0);
     own_alt     = getfield_default(opts, 'own_alt', 8000);

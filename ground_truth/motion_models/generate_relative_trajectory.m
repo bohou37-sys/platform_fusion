@@ -2,7 +2,7 @@ function trajectory = generate_relative_trajectory(entity, ownship_traj, sim_con
 % GENERATE_RELATIVE_TRAJECTORY 生成相对本机的有界目标轨迹
 %
 % 目标相对本机的NED坐标运动，并随本机平移。该模式用于交叉调试场景，
-% 以保证目标始终位于本机前方的传感器检测区域内。
+% 相对路径以场景给定的局部中心为基准；中心可位于本机任意方位。
 
     dt = sim_config.dt;
     n_steps = sim_config.n_steps;
@@ -48,6 +48,11 @@ function trajectory = generate_relative_trajectory(entity, ownship_traj, sim_con
                 vel_rel_ned = [path.target_speed_mps - path.own_speed_mps, 0, 0];
             otherwise
                 error('未知相对轨迹方向: %s', path.direction);
+        end
+
+        % center_e_m 为可选字段。旧场景未设置时保持原有 east=0 行为。
+        if isfield(path, 'center_e_m')
+            east_rel_m = east_rel_m + path.center_e_m;
         end
 
         own_lla = ownship_traj.pos_lla(:, k)';
