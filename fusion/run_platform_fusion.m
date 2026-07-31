@@ -40,7 +40,8 @@ need_reset = isempty(platform_session) || frame_index <= 1 || ...
     ~strcmp(platform_session_key, current_key) || ...
     current_time < platform_session.lastTime - 1e-9;
 if need_reset
-    options = joint_fusion_options(struct('storeHistory', true));
+    options = joint_fusion_options(struct( ...
+        'storeHistory', true, 'platformAnalysisOwner', true));
     platform_session = init_track_master_online(sim_config, options);
     platform_session_key = current_key;
     truth_vote_track_id = zeros(1, 0);

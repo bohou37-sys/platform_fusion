@@ -5,6 +5,15 @@
 
 ---
 
+## 36. 2026-07-27 平台融合独立关联分析与结果GUI
+
+- 2026-07-29：雷达/TCAS的ENU、ENT四幅关联分析图已从 `show_platform_fusion_analysis_gui` 页签移出，改由 `show_platform_fusion_radar_tcas_figure` 在普通 MATLAB `figure` 中按2×2布局独立显示；仿真结束且 `showAfterRun=true` 时，分析GUI与该独立图窗分别弹出。
+- 不修改 `simulation_gui` 的控件、结果结构和评估页，也不修改体系融合、识别或威胁模块；正式调用仍为原有单输出 `platform_tracks = run_platform_fusion(...)`。平台入口仅在内部使用可选 `frame_info` 诊断，并由 `platform_fusion/` 下的专用函数管理分析会话。
+- 平台分析会话独立保存逐量测波门候选数、最优/次优/最终代价、候选航迹ID，以及MDA候选对、冲突簇、精确/贪心求解方式、候选元组和最终选中元组；详细元组默认每1秒保存一次，每航迹保留前6个低代价元组并保证最终元组不丢失。
+- `analyze_platform_association_results` 在最后一帧汇总各传感器输入、关联、波门拒绝、MDA拒绝、歧义率、候选数分布、代价间隔、ID切换、航迹碎片和混杂纯度。`target_id_true/rawTruthId` 仅用于离线正确/错误/漏关联评估，不进入在线代价、波门、EKF、起批或航迹管理。
+- `platform_fusion_analysis_settings_gui` 是独立的平台分析设置窗口，可控制是否采集、是否在GUI仿真最后一帧后自动弹出分析窗口、是否保存MAT结果、MDA详细采样间隔和每航迹显示元组数；设置通过 MATLAB preferences 保存，不依赖主GUI。
+- 最近一次结果由平台模块保存到 `platform_fusion/results/platform_fusion_analysis_latest.mat`；`show_platform_fusion_analysis_gui` 显示平台关联、MDA、ADS-B等分析页签，雷达/TCAS ENU-ENT改由独立2×2 Figure显示。原始量测直接从平台入口收到的雷达、TCAS和ADS-B报告提取，不读取主GUI结果。
+
 ## 1. 项目概述
 
 本项目在 MATLAB 环境下开发，模拟机载平台在空域中通过多种异构传感器（雷达、光电/红外、ESM、IFF、ADS-B、TCAS）获取飞行目标信息，经数据预处理、关联融合生成统一航迹，并进行综合识别与威胁评估。
@@ -386,8 +395,8 @@ sensor_meas.detections(d).attributes = struct(); % 附加属性信息
 
 | 传感器 | 探测距离 | 角度噪声σ | 其它精度σ | 更新率 | 特有字段 |
 |---|---|---|---|---|---|
-| radar | `ref_range`20e3@5m²(R∝RCS^0.25), `max_range`20e3 | az 4.2°, el 3.0°(v2) | range 28m, rdot 4.8m/s, pd 0.88, `range_resolution`50m(v2) | 12Hz | `az_mode='front'`/`az_halfwidth_deg`92, `report_type_code` |
-| eoir | clear/haze/rain 均为80e3 | az 0.24°, el 0.24° | pd 0.9 | 48Hz | `scan_el_range`[-90,60], `report_type_code` |
+| radar | `ref_range`22e3@5m²(R∝RCS^0.25), `max_range`120e3 | az 4.2°, el 3.0°(v2) | range 28m, rdot 4.8m/s, pd 0.88, `range_resolution`50m(v2) | 12Hz | `az_mode='front'`/`az_halfwidth_deg`92, `report_type_code` |
+| eoir | clear 31e3/haze 18e3/rain 9e3 | az 0.24°, el 0.24° | pd 0.9 | 48Hz | `scan_el_range`[-90,60], `report_type_code` |
 | esm | `max_range`120e3, `range_factor`1.25 | az 11° | poi 0.9 | 1Hz | `report_affiliation`/`report_type_code`, `conf_known`0.95/`conf_unknown`0.70 |
 | iff(ADI) | `max_range`85e3 | — | pos 30m, alt 20m, `response_prob`0.95 | 1Hz | `report_identity=false` (无敌我/类型/型号) |
 | adsb | `max_range`85e3 | — | pos 8m, vel 1.2m/s, alt 18m | 1Hz | `nic`8/`nacv`2 |
@@ -990,11 +999,17 @@ draw_anim_frame(anim_data, frame_idx)
 - `fusion/run_fusion.m` 在同一采样帧内额外记录平台内融合、体系级融合、综合识别和威胁评估四段的进程内存增量，并随 `diagnostics.memory` 写入历史；该数据用于归因模块边界，不表示 MATLAB 分配器可立即归还内存。
 - GUI“运行与回放”页新增“内存剖析”复选框，默认关闭。勾选后用 MATLAB `profile -memory on` 记录函数级 `PeakMem`、累计分配/释放与调用次数；仿真完成后“融合与评估结果”窗口新增“内存诊断”页，同时命令行输出进程基线/峰值、前三个常驻对象和前三个函数热点。函数级剖析会增加时间和内存，仅用于复现问题时启用。
 
-## 34. 2026-07-28 四场景全向部署与机载量程
+## 34. 2026-07-24 雷达直接起批（默认，跨帧缓存关闭）
 
-- 默认目标初始分布范围调整为 1~80km。`scenario_random_airspace` 本来就逐目标按 0~360 度方位采样；三个结构化20目标场景新增 `sample_omni_scene_center`，按随机种子将编队/交叉中心部署到本机周边任意方位，且通过 `relative_path.center_e_m` 与 `generate_relative_trajectory` 保持真值轨迹、GUI初始目标和相对运动一致。
-- 棋盘交叉、近距交叉和纯平行场景的目标组成、敌我比例、最小间距及交叉/平行几何不变。近距交叉仍要求高速目标在仿真中段到达交叉区，因其初始进场距离由“速度 × 交叉时间”决定，个别高速目标可超过80km；本次不为满足量程而改变既有交叉时序或目标速度档案。1~80km 对该场景指编队交叉中心，不应误读为所有高速进场点的全程硬边界。
-- `config/sensor_params.m` 的机载雷达 `ref_range/max_range` 均设为20km，仍为前方扇区且保留RCS四次方根缩放；EOIR在晴天、薄雾和小雨下的作用距离统一设为80km、方位保持全向。后向目标会由EOIR及其它全向信源提供量测，雷达不会因场景全向部署自动改为全向扫描。
+- 平台融合默认关闭 `radarTrackletInitiationEnabled`：未关联的 `radar4d` 量测不再进入跨帧雷达起批缓存，也不再执行“历史缓存—当前雷达点”的代价矩阵与匈牙利分配；雷达量测可直接创建暂定航迹。
+- 建立暂定航迹后的正式确认门限仍为至少 5 次连续运动学命中；雷达速度也在连续 5 个位置命中后才完成初始化。默认关闭雷达+光电联合确认，确认不再依赖光电同帧命中。
+- 保留缓存实现及其同帧去合并保护，仅供后续通过显式配置重新启用；当前 GUI 默认链路不调用该起批缓存。
+
+## 33. 2026-07-24 Platform fusion debug-entry cleanup
+
+- Removed legacy offline demo, replay, plotting, GIF, and track-master import entrypoints from `platform_fusion/`.
+- Removed `run_crossing20_platform_diagnostic`, `run_single_target_platform_diagnostic`, and the bearing-only guard smoke test.
+- GUI production flow remains `simulation_gui -> run_fusion -> run_platform_fusion -> step_track_master_online`; core platform association, EOIR bearing-track, and radar-initiation functions are retained.
 
 ## 32. 2026-07-21 ESM单方位与20目标网格场景
 
@@ -1002,7 +1017,79 @@ draw_anim_frame(anim_data, frame_idx)
 - 恢复 `relative_path` 真值轨迹：`run_ground_truth` 在目标声明相对路径时调用 `generate_relative_trajectory`，目标随本机平移且速度在ECEF坐标系正确叠加，避免本机前飞后目标落入后向盲区。
 - `scenario_crossing_groups20` 更新为两组各10目标的四横四竖棋盘航迹：东向/南向严格90度、相邻主航迹间距约1km、每条主线含2~3个同向目标；第2、第4条横向主线各有一对同平面位置但垂直相差约1km的副航迹。目标高度限制为8~10km、总敌我固定为10敌/10我；类型档案（含RCS范围）继承GUI“场景配置”。目标随本机保持在前方约73~87km；真值验证最小三维间距为1000.0m。GUI下方2D视图在该相对有界场景自动使用本机相对局部坐标，以展示棋盘交叉；体系融合航迹绘制前同样减去逐帧本机位移，避免全局ENU轨迹错叠到局部图。上方3D视图保留固定ENU全局态势并明确标注“含本机前飞”，因此其屏幕航迹不应按相对90度交叉解读。紫色虚线表示体系级融合航迹，不是传感器范围；图例只显示本机、敌方、我方和体系融合四类，使用显式固定句柄构造以兼容 R2022 的 `AutoUpdate='off'` 行为；左侧“图层与传感器显示”可稳定切换真值/融合航迹显隐。该距离超过光电典型有效距离，是否检测由各传感器量程决定。
 - 平台级融合的逐帧输出一直保存在 `results.platform_tracks_history` 并已用于精度统计，但旧GUI只读取 `fusion_tracks_history`，所以仅能看到紫色体系级航迹。现新增橙色点划线“平台融合航迹”、独立图层复选框和图例项；平台/体系两层都在20目标局部俯视图中减去逐帧本机ENU位置，保证可与棋盘真值轨迹直接比较。
-- 图层开关细化为本机、敌方目标、我方目标、平台融合、体系融合五项；20目标场景仅有敌/我两类，其他场景中的未知/民航目标随“我方目标”组统一显隐。当前机载雷达的5m^2基准探测距离和硬上限均为20km，仍按RCS四次方根缩放且保持前方扇区；光电晴天、薄雾、小雨的仿真作用距离均统一为80km、方位全向。四种场景的目标初始分布范围统一为1~80km；随机场景逐目标按360度抽样，三个结构化20目标场景按种子将编队中心部署到任意方位，保持既有内部交叉/平行几何。
+- 图层开关细化为本机、敌方目标、我方目标、平台融合、体系融合五项；20目标场景仅有敌/我两类，其他场景中的未知/民航目标随“我方目标”组统一显隐。为满足甲方联调口径，机载雷达的5m^2基准探测距离和硬上限均改为150km，仍按RCS四次方根缩放；光电晴天、薄雾、小雨的仿真作用距离均统一为150km，以隔离天气衰减影响。这样80km棋盘场景可同时产生雷达、光电量测；该参数是联调假设，不再代表原始规范中的最低保证距离。
 - 修复图层开关状态回写：动画初始化完成后必须将含 `anim_data` 的 `app` 写回 `figure.UserData`。此前仿真结束尾部重新读取了动画初始化前的 `UserData` 并覆盖局部 `app`，使复选框回调总是读到空动画数据而直接返回；现已在启用回放控件时回写。为彻底隔离回放等回调对 `UserData` 的覆盖，动画句柄同时存入 `figure` 专用 `appdata('track_anim_data')`，显隐逻辑收敛到可独立测试的 `visualization/set_track_layer_visibility.m`。该修复不改动任何融合算法。
 - 150km联调结果（`sim_results.json`，2026-07-21）表明高频光电量测进入后需要算法侧专项调参：总量测325,514，其中雷达50,590、光电259,271；平台融合位置RMSE 2,247m、平均活跃航迹12.42，体系级RMSE 1,743m、平均活跃航迹27.64，识别联合准确率0.9%。与原22/31km量程运行相比，量测增加但航迹/识别恶化；场景和接口链路已通，根因应优先检查平台融合对 `bearing2d` 光电量测的关联门限、低维量测缓存和权重，而不是将纯方位量测伪造成带距离量测。
 - GUI运行控制新增“仅生成场景”按钮：生成真值、传感器量测、统计和回放，跳过预处理、平台/体系融合、识别、威胁评估及精度统计；结果保留在 `app.results`，可正常导出。
+
+## 35. 2026-07-27 传感器本地批号参与交叉场景关联
+
+- 六类机载传感器检测项原有的 `local_track_id` 现由 `track_master_measurements_to_fusion` 校验后写入原生量测 `trackId`；`truthId` 继续固定为 0，`target_id_true` 仍只保留在外层诊断统计中，不参与代价矩阵、滤波、起批或航迹管理。
+- 平台航迹按传感器分别保存 `sourceTrackId/sourceTrackLastTime/sourceTrackBindCount`，只在同一传感器内部比较本地批号。只有能独立给出完整三维位置的量测可以建立绑定；EOIR/ESM 等纯角度量测可以经MDA独占更新已有平台航迹，但不能依靠批号创建或绑定平台航迹，也不能单独确认、续航、清零或增加失配计数。
+- 默认启用本地批号连续性：同批候选降低代价，不同批候选增加代价；确认航迹的有效冲突以及某一批号已有唯一确认归属时可执行硬拒绝。绑定默认有效期 2.0 s，连续收到 2 次新批号后才允许改绑。所有行为均可由 `localTrackContinuityEnabled`、`localTrackContinuityBonus`、`localTrackSwitchPenalty`、`localTrackBindingMaximumAgeSecond`、`localTrackHardConflictEnabled`、`localTrackOwnershipHardEnabled` 和 `localTrackRebindHitCount` 配置。
+- 航迹合并不再对不同传感器批号逐元素取最大值，而是保留主航迹已有绑定，仅补齐空缺绑定并合并同批号的最新时间与累计次数，避免把数值更大的批号误当作更可信来源。
+- 新增 `test_local_track_id_continuity`：验证适配器透传批号且不透传真值，并构造两条已确认航迹位置交叉、雷达批号不交叉的定向用例；MATLAB R2022a 输出 `TEST_LOCAL_TRACK_ID_CONTINUITY_OK`。
+- 新增固定种子 `20260727` 的 20 目标 10 s 开/关消融测试。启用批号连续性后，相比关闭组：错误关联 `1483 -> 1376`、ID 切换 `229 -> 186`、位置 RMSE `2023.780 m -> 1901.883 m`、速度 RMSE `833.420 m/s -> 743.202 m/s`；同时正确关联 `309 -> 290`、漏关联 `8601 -> 8727`、覆盖率 `0.499300 -> 0.470300`，说明交叉错配得到抑制但硬保护会带来小幅拒配代价。该短场景共触发同批候选 1308 次、换批惩罚 516 次、确认冲突拒绝 298 次、唯一归属拒绝 817 次；用于回归和调参，不替代正式全时长场景验收。
+
+## 37. 2026-07-27 平台融合雷达三坐标与整体关联正确率图
+
+- 平台级融合分析会话在采集雷达原始 `[range, azimuth, elevation, rangeRate]` 的同时，按雷达传感器模型的真实坐标约定转换并保存本机局部 NED 坐标；若当前帧提供有效 `ownship_state.pos_ecef/pos_lla`，继续调用 `ned_to_ecef` 得到 WGS-84/ECEF 全局位置。该转换仅用于运行后分析绘图，不回写原生量测、代价矩阵或滤波状态。
+- “平台级融合关联分析”窗口新增“雷达三个坐标系”页，分别显示雷达球坐标（方位角、俯仰角、斜距）、本机局部 NED 直角坐标（北、东、地）和 WGS-84/ECEF 全局直角坐标（X、Y、Z）；第4个子图保留径向速度随时间分布。三种位置图均以量测时间着色。
+- 原“雷达/ADS-B原始量测”页中的 ADS-B 图保留并拆分为独立“ADS-B原始量测”页。对于旧版分析结果，球坐标和 NED 可由已保存的雷达量测重建；由于旧结果没有逐帧本机位置，ECEF 图会明确提示需要重新运行。
+- 新增“整体关联正确率”页：左侧绘制随时间累计的 `正确/(正确+错误)` 与 `正确/(正确+错误+漏关联)` 两种口径，右侧显示正确、错误、漏关联总量，并在标题中标明两种最终正确率。真值仅在关联结束后的离线统计中读取，不参与在线融合。
+- 新增 `test_platform_analysis_coordinate_plots`：用方位90度、俯仰0度、距离10 km的已知雷达点验证 NED 结果为约 `[0, 10000, 0] m` 且 ECEF 有效，并实际创建分析窗口确认雷达页4个坐标轴、正确率页2个坐标轴。MATLAB R2022a 输出 `TEST_PLATFORM_ANALYSIS_COORDINATE_PLOTS_OK`；原 `TEST_MDA_TUPLE_TRUTH_DIAGNOSTICS_OK` 与 `TEST_LOCAL_TRACK_ID_CONTINUITY_OK` 同步回归通过。
+
+## 37. 2026-07-27 平台级MDA元组正确性诊断
+
+- 平台融合在MDA关联和航迹更新全部完成后，按原始传感器报告号/检测号把 `target_id_true` 附加到 `frameInfo.mdaDiagnostic` 的副本中；该字段只进入离线结果分析，不参与波门、代价矩阵、元组生成、求解、滤波或航迹管理。
+- 平台分析结果新增 `trackTruthMap`，使用整次运行内“平台航迹ID—已关联报告真值”的多数映射作为航迹参考真值；这是评估基准，不是在线航迹身份输入。
+- “MDA元组与代价”表新增“元组报告真值、航迹参考真值、离线判定、判定依据”四列。元组内报告真值相互冲突，或唯一真值与航迹参考真值不一致时判为错误；最终选中空元组判为漏检；真值缺失时明确显示未知，不把未知误报为正确。
+- 最终选择行按绿色/红色/黄色/灰色分别强调正确、错误、漏检和未知，并在每个详细帧顶部汇总最终选择的四类数量。旧结果文件没有逐元组真值字段，需重新运行GUI仿真后才能得到完整判定。
+
+## 38. 2026-07-28 平台关联“策略过滤”与“漏关联”口径拆分
+
+- 平台逐量测诊断新增 `measurementAssociationEligible` 和 `measurementPolicyFiltered`。未进入任何关联分支的报告属于策略过滤；EOIR纯方位报告现已进入主MDA，因此“无同帧雷达的EOIR”不再属于策略过滤。
+- 策略过滤报告不再计入 `missCountBySensor`、漏关联总数、波门候选数均值、歧义率或“正确+错误+漏关联”分母。漏关联仅表示具备关联资格、实际进入关联流程但最终未分配到航迹的报告。
+- 独立平台分析GUI将总输入拆为“实际参与关联、最终关联、策略过滤（未参与）、真正漏关联”，时间曲线和总体柱状图同步单列策略过滤；旧结果缺少资格字段时明确提示需要重新运行。
+- 新增定向测试：单帧仅含EOIR且没有既有平台航迹时，EOIR实际进入MDA并计为漏关联，但不得独立起批；存在已确认平台航迹时，EOIR可以独占更新该航迹，同时不得建立源批号或局部航迹绑定。
+
+## 39. 2026-07-28 基于传感器局部航迹批号的滑窗平台融合
+
+- 正式链路 `run_platform_fusion -> step_track_master_online -> update_measurement_fusion_track_bank` 新增平台内部 `localTrackBank`。局部航迹以 `(sensorId, local_track_id)` 为唯一键，同一传感器内部已关联滤波的后续点只追加到对应批号，不在平台侧重新进行点级归批；不同传感器的相同批号和同一传感器的不同批号均完全隔离。
+- 每个原生量测同步保存上报时刻的本机固定参考 ENU 位置/速度。平台关联使用该局部航迹最近 N 秒内的点，将平台航迹反向预测到各点时刻，在传感器原生量测空间计算时间衰减平均 NIS；当前点仍须通过硬波门。历史点只参与窗口代价和首次状态估计，每帧仅用最新上报点执行一次平台 EKF 更新。
+- 默认关联窗长/起批点数/最大点间隔按 `radar/eoir/esm/iff/tcas/adsb` 分别为 `[3,3,3,3,3,3] s`、`[5,0,0,3,3,2]`、`[0.5,0.5,3,3,3,3] s`。独立 `platform_fusion_window_settings_gui` 的“关联窗”单位已改为秒；参数保存于 MATLAB preferences 并在下一次平台融合会话建立时生效，EOIR/ESM 起批点数强制为 0。
+- 雷达、ADI/IFF、TCAS、ADS-B 局部航迹达到门限后可创建 `confirmed` 平台航迹。雷达5点只对初始位置做信息加权，初始速度采用最新径向速度先验，切向速度至少观察3s并只拟合稳定尾窗；TCAS 单源目标第1/2点只积累，第3点直接建轨并立即绑定。TCAS排他性起批和原距离门限保持不变，不强行禁止形成P2。
+- 由局部航迹建立的平台航迹立即硬绑定；普通关联连续 2 次选择同一平台航迹后绑定。2026-07-29 起，已绑定批号的后续报告直接分配给原平台航迹，不再经过窗口验证或连续失败解绑；只有原平台航迹已被删除时才清除绑定并恢复普通关联。平台航迹失配只在其已绑定的全维传感器实际采样时累计，TCAS 单源航迹不会因中间雷达帧而产生虚假失配。
+- 平台分析窗口新增“局部航迹滑窗”页，显示传感器、批号、累计/窗口点数、平台航迹、即时代价、最近N秒总体代价、MDA所选代价和判定原因；单目标页增加雷达/TCAS/ADS-B本地批号到平台航迹ID的变化摘要，并可直接打开独立滑窗参数窗口。以上真值只用于运行后筛选与正确性诊断，不进入滑窗代价、绑定、起批或滤波。
+- `test_platform_local_track_window` 覆盖不同传感器批号隔离、按秒截窗、运动方向消歧、雷达5点、IFF/TCAS 3点、ADS-B 2点起批、雷达3s速度bootstrap、EOIR同帧修正雷达首点、纯角度禁起批、TCAS单源节奏及正式入口；相关平台回归均输出 `OK`。
+
+## 40. 2026-07-29 平台融合GUI同款经典3D Figure
+
+- `platform_fusion/show_platform_fusion_gui_3d_figure.m` 新增经典 MATLAB `figure + axes` 三维调试图。坐标使用与 `simulation_gui` 相同的固定参考 ENU，视角固定为 `view(30,25)`，并复用主 GUI 的坐标范围、地面参考面、起点标记、目标敌我颜色、CV/CA/CT 线型、本机蓝色轨迹、地面雷达站标记和橙色点划线平台融合航迹样式。
+- 该图只读取平台融合模块拥有的数据。真值和本机轨迹仅作为调试背景，平台融合航迹为估计输出；不读取体系融合航迹，也不让显示数据进入关联、起批、绑定或滤波。经典 Figure 默认启用旋转工具栏，可用于数据光标、缩放、旋转和直接调试图形对象。
+- `build_platform_fusion_gui_3d_debug_data` 在平台分析结束时从 `sim_config.ground_truth_ref` 提取完整本机/目标 ECEF 轨迹、目标编号、敌我属性、型号、运动模型、相对场景标志和地面雷达位置。结果保存为分析 MAT 中的 `gui3dDebug`，版本升级为 `platform-association-analysis-v4`，因此关闭 GUI 后仍可重新加载同一张 Figure；旧版结果缺少该字段时会提示重新运行。
+- 平台分析设置新增 `showGui3dFigureAfterRun`，默认开启且独立于原分析窗口开关。`platform_fusion_analysis_settings_gui` 可分别控制“运行后显示分析窗口”和“运行后显示GUI同款3D Figure”，并提供“打开3D Figure”按钮；分析窗口顶部也新增手动打开按钮。本次未修改 `simulation_gui.m`。
+- `test_platform_analysis_coordinate_plots` 新增完整三维数据构建、MAT 保存/重新加载、经典 Figure 创建和样式检查：确认单一经典三维坐标轴、`view(30,25)`、本机图层、平台融合图层及全局轨迹标题。MATLAB R2022a 输出 `TEST_PLATFORM_ANALYSIS_COORDINATE_PLOTS_OK`。
+
+## 41. 2026-07-29 平台量测ENU/ENT、确定绑定直分配与诊断日志
+
+- 雷达/TCAS ENU-ENT不再占用平台分析GUI页签，改由普通 MATLAB 2×2 Figure 独立显示：第一行显示雷达相对 `sim_config.ref_lla` 的 ENU 和 ENT，第二行以相同方式显示 TCAS；ENT 定义为三维 `[E, N, T]`，其中 `T` 为量测时刻。各传感器量测按时间排序后以带 mark 的线连接，并在四幅图中叠加按平台航迹 ID 分段、按时间排序的带 mark 平台融合航迹。
+- GUI 同款经典 3D Figure 的平台融合航迹改为橙色点划线加菱形 mark；长航迹只稀疏显示 mark，轨迹线与末端标记仍保留，避免 50 Hz 长时仿真把图形对象压满。
+- 两级确定绑定均改为直分配：平台级 `(sensorId, local_track_id)` 已确定绑定且原平台航迹仍存在时，后续报告不再进入瞬时波门、滑窗 NIS、GNN/JPDA/MHT/MDA 或解除绑定计数，而是从求解器竞争集合中剔除并在求解后直接写回原平台航迹；体系级 `platform_id <-> ground_id` 已通过 M/N 确认后，只要数据包中的地面局部航迹和历史快照中的平台航迹仍存在，就先锁定一对一直分配，剩余未绑定行列才进入 6D 波门与匈牙利关联。原绑定目标已删除时才恢复普通关联。平台级逐传感器新增 `directAssignedCountBySensor`，逐量测判定记录“确定绑定，直接分配”。
+- 新增 `write_platform_fusion_diagnostic_log`。平台分析结束时默认生成 `platform_fusion/results/platform_fusion_diagnostic_latest.log`，记录关联汇总、逐传感器输入/分配/确定绑定直分配、错误关联事件、同一真值的平台航迹 ID 切换/断批事件，以及按平台航迹和总体统计的 ECEF 位置 RMSE、中位数、P95、最大误差。真值只在在线融合完成后用于该离线诊断，不回写关联、绑定、起批或滤波。分析 MAT 版本升级为 `platform-association-analysis-v5` 并包含 `diagnostic` 与日志路径。
+- 平台分析设置新增诊断日志保存开关、路径展示和“打开诊断日志”按钮。`test_local_track_id_continuity` 增加“原始代价为无穷仍按确定绑定直分配”的平台级回归；新增 `test_system_confirmed_binding_direct_assignment`，让已确认体系绑定在 6D 马氏距离越过门限后仍直接分配；`test_platform_local_track_window` 继续验证 TCAS 起批/续批；`test_platform_analysis_coordinate_plots` 验证分析GUI中不再存在ENU-ENT页签、独立Figure含4幅ENU/ENT图、量测/平台 mark、3D mark、v5保存结果及日志三类核心章节。
+
+## 42. 2026-07-29 单目标P1雷达起批、EOIR独占MDA与协方差一致性修复
+
+- MDA前局部航迹多帧NIS由“最近点数”统一改为“最近秒数”，配置字段为 `associationWindowSecondBySensor`，六类传感器默认均为3s。窗口点按报告时间截取，使用时间衰减平均NIS；当前点硬波门、历史权重上限0.7、各传感器起批点数及最大点间隔仍分别配置。
+- 只有雷达、ADI/IFF、TCAS、ADS-B等完整三维位置报告可以创建和绑定平台航迹。EOIR始终作为 `bearing2d` 进入主MDA，可在没有同帧雷达时独占更新已有平台航迹，但不能独立起批、建立源批号/局部航迹绑定、确认或维持航迹；EOIR-only帧不增加或清零失配计数，若同帧已绑定全位置传感器实际采样但未关联，则即使EOIR更新成功仍按该全位置传感器周期累计一次miss。
+- 雷达5点起批不再用短窗笛卡尔位置斜率直接声明三维速度收敛。初始位置采用5点完整位置协方差的信息加权均值，避免最后一个3°俯仰离群点直接成为平台首点；初始速度只保留最新径向速度先验，至少积累3s后仅用最近2.4s稳定尾窗估计切向速度，完成后不再反复用历史位置覆盖滤波速度。
+- 同一帧内雷达刚建立全位置平台航迹后，若EOIR对本帧新航迹只有一个有效候选，则立即以EOIR方位/俯仰更新该航迹首点，但仍不建立EOIR绑定。雷达固定绑定在MDA求解后写回，EOIR在MDA中独立竞争，二者随后进入同一批原生量测更新，消除“雷达先剔除导致EOIR无联合元组”的逻辑死锁。
+- P1位置协方差在含雷达的更新帧采用“雷达距离+最佳可用角度”构造下界：有EOIR时使用EOIR角协方差，无EOIR时使用雷达角协方差，防止重复更新把P压到与公里级实际误差不相称。未改TCAS距离门限、MDA门限或TCAS排他性起批策略，也未禁止P2。
+- 对2026-07-29 15:58旧结果的离线核对：P1首点0.50s的固定ENU为 `[40714.5,57256.3,4205.7] m`，真值为 `[43067.3,55610.3,8612.2] m`；对应第5个雷达点俯仰为-3.09°，在约70.3km距离上造成-4.41km高度误差。EOIR在0.54s后把高度拉回8056m、0.56s回到8625m，证明异常是首个雷达起批点而非错关联或ID切换。
+- 固定种子单目标12s验证：雷达/EOIR对P1关联123/504次，首点位置误差558.6m、最大592.1m、误差中位数144.1m，位置NEES中位数0.79、P95为4.66；速度峰值310.1m/s、4s后速度中位数263.1m/s，3s bootstrap正常开始并结束，最终仅1条平台航迹。`test_platform_local_track_window`、`test_mda_tuple_truth_diagnostics`、`test_local_track_id_continuity`、`test_platform_analysis_coordinate_plots` 均通过。
+
+## 43. 2026-07-29 GUI体系航迹按ID分色
+
+- `simulation_gui` 的体系融合航迹不再全部使用同一种紫色。GUI根据本次结果中的体系航迹ID排序，并通过 MATLAB `lines` 色板为每条航迹分配稳定颜色；同一航迹的3D/2D轨迹线和末端方形标记保持同色，回放过程中颜色不随帧变化。
+- 颜色只用于显示，不改变平台融合、体系融合、关联、滤波或航迹管理。图例仍保留单一“体系融合航迹”类别。

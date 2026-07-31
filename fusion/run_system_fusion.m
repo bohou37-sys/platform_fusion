@@ -1071,6 +1071,7 @@ algo_timer_start = tic;
 % STEP 2: 构建 6D 关联代价矩阵 (n_gr × n_hist)
 % =========================================================================
 cost_matrix = inf(n_gr, n_hist);
+distance_matrix = inf(n_gr, n_hist);
 
 for i = 1:n_gr
     z_meas = [unpacked_array(i).pos_ecef(:); unpacked_array(i).vel_ecef(:)];  % 6x1
@@ -1098,6 +1099,7 @@ for i = 1:n_gr
         innovation = z_meas - z_pred;          % 6x1 新息
         S = P_pred + R_meas;                   % 6x6 残差协方差
         d2 = innovation' * (S \ innovation);   % 6维马氏距离平方
+        distance_matrix(i, j) = d2;
 
         if d2 <= GATE_THRESHOLD_T2TF
             cost_matrix(i, j) = d2;
@@ -1106,9 +1108,23 @@ for i = 1:n_gr
 end
 
 % =========================================================================
-% STEP 3: 全局最优分配 (匈牙利算法, 强制一对一映射)
+% STEP 3: 已确认绑定直分配 + 未绑定目标的全局最优分配
 % =========================================================================
-[assignments, unassoc_gr, unassoc_plat] = matchpairs(cost_matrix, GATE_THRESHOLD_T2TF + 1);
+% 已通过M/N确认的 ground_id <-> platform_id 是稳定绑定。只要两端ID
+% 本数据包/历史快照中仍存在，后续直接写回该系统航迹，不再进入波门
+% 或匈牙利竞争；剩余未绑定行列才执行常规关联。
+forced_assignments = confirmed_t2tf_assignments( ...
+    t2tf_db, packet.tracks, hist_tracks);
+solver_cost_matrix = cost_matrix;
+if ~isempty(forced_assignments)
+    solver_cost_matrix(forced_assignments(:, 1), :) = inf;
+    solver_cost_matrix(:, forced_assignments(:, 2)) = inf;
+end
+[solver_assignments, ~, ~] = matchpairs( ...
+    solver_cost_matrix, GATE_THRESHOLD_T2TF + 1);
+assignments = [forced_assignments; solver_assignments];
+unassoc_gr = setdiff((1:n_gr)', assignments(:, 1), 'stable');
+unassoc_plat = setdiff((1:n_hist)', assignments(:, 2), 'stable'); %#ok<NASGU>
 
 % 构建匹配对快速查找表: (gr_id → plat_id)
 matched_gr_ids  = zeros(1, size(assignments, 1));
@@ -1129,7 +1145,7 @@ for a = 1:size(assignments, 1)
     msg      = packet.tracks(gr_idx);
     gr_true_id   = msg.target_id_true;
     platform_id  = hist_tracks(plat_idx).id;
-    best_d2      = cost_matrix(gr_idx, plat_idx);
+    best_d2      = distance_matrix(gr_idx, plat_idx);
 
     % --- 上帝探针离线评估 (仅统计, 绝不参与关联逻辑) ---
     if gr_true_id > 0
@@ -1307,6 +1323,42 @@ eval_stat = struct('time', current_time, ...
                    'rejected', eval_rejected, ...
                    'false_alarm', eval_false, ...
                    'algo_time_ms', algo_time_ms);
+end
+
+function assignments = confirmed_t2tf_assignments( ...
+        t2tf_db, ground_tracks, platform_tracks)
+%CONFIRMED_T2TF_ASSIGNMENTS 将仍然有效的确定绑定转换为一对一直分配。
+assignments = zeros(0, 2);
+if isempty(t2tf_db) || isempty(ground_tracks) || isempty(platform_tracks)
+    return;
+end
+confirmed_index = find([t2tf_db.confirmed]);
+if isempty(confirmed_index)
+    return;
+end
+
+% 若历史状态中意外残留冲突绑定，优先采用最近更新的一对，其他条目
+% 留给后续全局罚机制降级，避免同一局部航迹被直接分给两条系统航迹。
+[~, order] = sort([t2tf_db(confirmed_index).last_update_time], 'descend');
+confirmed_index = confirmed_index(order);
+ground_id = [ground_tracks.id];
+platform_id = [platform_tracks.id];
+ground_claimed = false(1, numel(ground_tracks));
+platform_claimed = false(1, numel(platform_tracks));
+for entry_index = confirmed_index
+    ground_index = find(ground_id == ...
+        t2tf_db(entry_index).ground_id, 1, 'first');
+    platform_index = find(platform_id == ...
+        t2tf_db(entry_index).platform_id, 1, 'first');
+    if isempty(ground_index) || isempty(platform_index) || ...
+            ground_claimed(ground_index) || ...
+            platform_claimed(platform_index)
+        continue;
+    end
+    assignments(end + 1, :) = [ground_index, platform_index]; %#ok<AGROW>
+    ground_claimed(ground_index) = true;
+    platform_claimed(platform_index) = true;
+end
 end
 
 % =========================================================================

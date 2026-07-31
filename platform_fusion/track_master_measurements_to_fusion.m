@@ -1,13 +1,12 @@
 function [measurements, stats] = track_master_measurements_to_fusion( ...
     allSensorMeas, context)
 %TRACK_MASTER_MEASUREMENTS_TO_FUSION 在不读取真值的条件下转换一帧实时量测。
-% detection.local_track_id 原样写入 measurement.trackId，不读取 target_id_true。
-% 前者是来源本地批号，后者仅用于离线评估。
 template = native_measurement_template();
 measurements = repmat(template, 0, 1);
 stats = struct('totalDetections', 0, 'converted', 0, 'skipped', 0, ...
     'unsupported', 0, 'invalid', 0, 'sensorCounts', zeros(1, 6), ...
-    'sensorId', zeros(1, 0), 'rawTruthId', zeros(1, 0));
+    'sensorId', zeros(1, 0), 'localTrackId', zeros(1, 0), ...
+    'rawTruthId', zeros(1, 0));
 if isempty(allSensorMeas)
     return;
 end
@@ -26,11 +25,14 @@ for sensorIndex = 1:numel(allSensorMeas)
         [measurement, accepted, reason] = convert_detection( ...
             sensorMeas, detection, context, template);
         if accepted
+            measurement.sourceSensorReportIndex = sensorIndex;
+            measurement.sourceDetectionIndex = detectionIndex;
             measurements(end + 1, 1) = measurement; %#ok<AGROW>
             stats.converted = stats.converted + 1;
             stats.sensorCounts(measurement.sensorId) = ...
                 stats.sensorCounts(measurement.sensorId) + 1;
             stats.sensorId(end + 1) = measurement.sensorId; %#ok<AGROW>
+            stats.localTrackId(end + 1) = measurement.trackId; %#ok<AGROW>
             stats.rawTruthId(end + 1) = ...
                 field_or(detection, 'target_id_true', 0); %#ok<AGROW>
         else
@@ -58,9 +60,13 @@ end
 
 measurement.sensorId = sensorId;
 measurement.time = field_or(sensorMeas, 'time', field_or(context, 'time', 0));
+measurement.ownshipPositionEnu = context_vector( ...
+    context, 'ownshipPositionEnu');
+measurement.ownshipVelocityEnu = context_vector( ...
+    context, 'ownshipVelocityEnu');
 measurement.truthId = 0;
-% 不同 sensorId 的相同本地批号不表示同一目标。
-measurement.trackId = local_track_id_from_detection(detection);
+measurement.trackId = valid_local_track_id( ...
+    field_or(detection, 'local_track_id', 0));
 measurement.quality = default_quality(sensorId);
 attributes = field_or(detection, 'attributes', struct());
 measurement.reportedAttributes = attributes;
@@ -135,6 +141,23 @@ accepted = true;
 reason = '';
 end
 
+function value = context_vector(context, fieldName)
+value = zeros(3, 1);
+if isstruct(context) && isfield(context, fieldName) && ...
+        isnumeric(context.(fieldName)) && numel(context.(fieldName)) == 3 && ...
+        all(isfinite(context.(fieldName)(:)))
+    value = double(context.(fieldName)(:));
+end
+end
+
+function trackId = valid_local_track_id(value)
+trackId = 0;
+if isnumeric(value) && isscalar(value) && isfinite(value) && ...
+        value > 0 && value == round(value)
+    trackId = double(value);
+end
+end
+
 function [sensorId, supported] = map_sensor(sensorMeas)
 supported = true;
 switch lower(string(field_or(sensorMeas, 'sensor_type', '')))
@@ -147,17 +170,6 @@ switch lower(string(field_or(sensorMeas, 'sensor_type', '')))
     otherwise
         sensorId = 0;
         supported = false;
-end
-end
-
-function track_id = local_track_id_from_detection(detection)
-% 只接收正整数本地批号；缺失或非法时取0，以兼容旧输入数据。
-track_id = field_or(detection, 'local_track_id', 0);
-if ~isnumeric(track_id) || ~isscalar(track_id) || ...
-        ~isfinite(track_id) || track_id <= 0
-    track_id = 0;
-else
-    track_id = round(track_id);
 end
 end
 
@@ -268,7 +280,9 @@ end
 end
 
 function R = adsb_state_covariance(covariance, latitudeDeg, refLlaDeg)
-defaultSigma = [50, 50, 80, 20, 20, 20];
+% ADS-B 是带位置、速度和稳定ICAO标识的六维高可信报告；此处仅保留
+% 与声明性能一致的数值下限，不能退化为雷达级的几十米/二十米每秒精度。
+defaultSigma = [8, 8, 18, 1.2, 1.2, 1.2];
 R = diag(defaultSigma.^2);
 if size(covariance, 1) < 6 || size(covariance, 2) < 6
     return;
@@ -282,7 +296,10 @@ positionCovariance = diag([ ...
     max(covariance(3, 3), defaultSigma(3)^2)]);
 rotation = ecef_to_enu_rotation(refLlaDeg);
 velocityCovariance = rotation * covariance(4:6, 4:6) * rotation';
-velocityCovariance = velocityCovariance + diag(defaultSigma(4:6).^2);
+for index = 1:3
+    velocityCovariance(index, index) = max( ...
+        velocityCovariance(index, index), defaultSigma(index + 3)^2);
+end
 R = blkdiag(positionCovariance, velocityCovariance);
 R = regularize_covariance(R, 6, defaultSigma.^2);
 end

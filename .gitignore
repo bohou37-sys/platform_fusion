@@ -21,3 +21,15 @@ preprocessing/sim_config_*.mat
 # Windows
 Thumbs.db
 desktop.ini
+
+# Platform fusion local documents, generated diagnostics, and temporary files
+platform_fusion/**/*.md
+platform_fusion/**/*.docx
+platform_fusion/**/results/
+platform_fusion/**/diagnostics/
+platform_fusion/**/diagnostic_data/
+platform_fusion/**/*.log
+platform_fusion/**/*diagnostic*.mat
+platform_fusion/**/tmp/
+platform_fusion/**/temp/
+platform_fusion/tests/
