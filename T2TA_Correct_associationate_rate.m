@@ -92,29 +92,34 @@ function plot_t2tf_window_metrics(mat_file_path)
     
     fprintf('成功解析 %d 帧滑窗决策序列。\n', num_reports);
 
-    % ==========================================
+% ==========================================
     % 3. 准备绘图窗口
     % ==========================================
     figure('Name', '体系级滑窗关联正确率 (M/N 过滤后)', 'Position', [150, 150, 1200, 600], 'Color', 'w');
     hold on; grid on;
 
-    % --- 绘制堆叠柱状图 (主体: 已确认正确 vs 滑窗积累中) ---
-    bar_data = [win_correct', win_pending'];
+    % --- ★ 修正：绘制三态堆叠柱状图 (正确、挂起、错联全覆盖，杜绝悬空缺口) ---
+    bar_data = [win_correct', win_pending', win_false'];
     h_bar = bar(unique_times, bar_data, 'stacked', 'BarWidth', 0.8); 
 
-    % 绿色: 正确融合
+    % 1. 绿色: 正确融合
     h_bar(1).FaceColor = [0.1, 0.7, 0.1]; 
     h_bar(1).EdgeColor = 'w';             
     h_bar(1).LineWidth = 1.0;             
     
-    % 灰色: 滑窗正在积累(M=1)或航迹断裂(M<2)，不造成危害
+    % 2. 灰色: 滑窗正在积累(M=1)或航迹断裂(M<2)，不造成危害
     h_bar(2).FaceColor = [0.7, 0.7, 0.7]; 
     h_bar(2).EdgeColor = 'w';             
     h_bar(2).LineWidth = 1.0;             
 
-    % --- 绘制错联折线图 ---
+   % 3. 浅红色: 错联 (融入柱状图顶部，调淡颜色以凸显前方的深红色文字与折线)
+    h_bar(3).FaceColor = [0.95, 0.6, 0.6]; 
+    h_bar(3).EdgeColor = 'w';             
+    h_bar(3).LineWidth = 1.0;
+
+    % --- 绘制错联折线图 (保留折线以强化视觉警告趋势) ---
     h_line = plot(unique_times, win_false, '-s', ...
-        'Color', [0.9, 0.1, 0.1], 'LineWidth', 2.5, ...
+        'Color', [0.6, 0.0, 0.0], 'LineWidth', 2.5, ...
         'MarkerSize', 8, 'MarkerFaceColor', [0.9, 0.1, 0.1], 'MarkerEdgeColor', 'w');
 
     % ==========================================
@@ -173,8 +178,11 @@ function plot_t2tf_window_metrics(mat_file_path)
     ylabel('目标航迹数量 (个)', 'FontSize', 12, 'FontWeight', 'bold');
     title('体系级航迹关联正确率 (经过 M/N=2/3 滑窗过滤)', 'FontSize', 15, 'FontWeight', 'bold', 'Color', [0.1 0.1 0.4]);
 
-    legend([h_bar(1), h_bar(2), h_line], ...
-        {'确认关联正确 (滑窗M≥2 且对象一致)', '滑窗未达标/断开 (处于安全挂起状态)', '错联 (连续多帧错配导致错误融合)'}, ...
+   legend([h_bar(1), h_bar(2), h_bar(3), h_line], ...
+        {'确认关联正确 (滑窗M≥2 且对象一致)', ...
+         '滑窗未达标/断开 (处于安全挂起状态)', ...
+         '错联目标占比', ...
+         '错联趋势线'}, ...
         'Location', 'southwest', 'FontSize', 11);
 
     max_y = max([expected_count, win_false, 10]); 

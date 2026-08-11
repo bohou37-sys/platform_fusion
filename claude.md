@@ -1093,3 +1093,12 @@ draw_anim_frame(anim_data, frame_idx)
 
 - `simulation_gui` 的体系融合航迹不再全部使用同一种紫色。GUI根据本次结果中的体系航迹ID排序，并通过 MATLAB `lines` 色板为每条航迹分配稳定颜色；同一航迹的3D/2D轨迹线和末端方形标记保持同色，回放过程中颜色不随帧变化。
 - 颜色只用于显示，不改变平台融合、体系融合、关联、滤波或航迹管理。图例仍保留单一“体系融合航迹”类别。
+
+## 44. 2026-08-11 T2TA 历史关联状态精确 RMSE
+
+- `run_system_fusion` 保留第41节的体系确认绑定直分配、原始 `distance_matrix` 与剩余行列 Hungarian 逻辑，仅扩展离线微观日志。schema v2 事件新增 `sample_time`、`platform_state_time`、`platform_assoc_pos_ecef`、`platform_assoc_vel_ecef`、`association_confirmed`、`window_hits`；其中平台关联状态与 6D 马氏距离使用同一 `z_pred`，记录的是报文物理采样时刻实际参与关联的历史预测状态，不是8秒后到达时刻的当前平台状态。
+- 微观日志继续用 `.time` 表示数据包到达/消费时刻以兼容原甘特图；`rejected` 事件统一使用 `NaN` 平台状态、`association_confirmed=false`、`window_hits=0`。仿真 reset 时立即覆盖保存带完整字段的空结构数组和 `t2tf_micro_log_meta.schema_version=2`，避免新一轮首包到达前误读上一轮日志。
+- 新增纯评估函数 `evaluation/compute_t2ta_rmse.m`。仅对 `status='correct' && association_confirmed=true` 的事件，在 `sample_time` 线性插值对应目标真值，计算单事件三维位置误差及按 `(ground_id, platform_id)`、时间连续性分段的 `sqrt(mean(||e||^2))`。空间快照不再参与精确 RMSE；`t2tf_3d_spatial_log.mat` 只保留给3D诊断视图。
+- `T2TA_tracks_analyze.m` 的主函数名与文件名统一；默认路径由脚本所在项目解析，自定义微日志路径的真值和空间日志从同一结果目录读取。schema v2 显示采样时刻误差、分段及总体 RMSE；旧日志继续显示甘特图和可用的3D信息，但明确提示精确 RMSE 不可用。空日志、缺字段、损坏 MAT 和非法真值使用稳定错误标识；空间日志在点击3D后惰性加载、校验并由 `onCleanup` 关闭进度框。
+- 宏观分页显式保存页签与坐标轴映射，并验证点击对象属于当前宏观轴，避免点击目标表格或3D按钮时误清空多选。3D轨迹提取对数值空航迹、缺字段及非法ECEF位置安全跳过。
+- 新增 `test_compute_t2ta_rmse`、`test_t2ta_analyzer_smoke`、`test_t2tf_micro_log_rmse_schema` 和统一入口 `run_t2ta_rmse_tests`；同时扩展 `test_system_confirmed_binding_direct_assignment` 验证 `time=32`、`sample_time=24`、历史平台状态、3/3确认及 `d2>200` 直分配。MATLAB 回归输出 `ALL_T2TA_RMSE_TESTS_OK`。

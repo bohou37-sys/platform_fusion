@@ -9,14 +9,14 @@ mean_time = mean(times_ms);
 max_time = max(times_ms);
 min_time = min(times_ms);
 
-% 打印给甲方看的装逼数据
+% 打印数据
 fprintf('=== 体系级融合关联算法性能报告 ===\n');
 fprintf('处理总帧数: %d 帧\n', length(times_ms));
 fprintf('平均单帧耗时: %.3f 毫秒\n', mean_time);
 fprintf('最大单帧耗时: %.3f 毫秒\n', max_time);
 fprintf('--------------------------------\n');
 if mean_time < 20.0  % 假设数据链更新周期允许的最大时间
-    fprintf('结论: 算法实时性极佳，完全满足工程部署要求。\n');
+    fprintf('完成。\n');
 end
 
 % 画个直观的折线图

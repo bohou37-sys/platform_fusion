@@ -123,7 +123,7 @@ if isfield(sim_config, 'reset_tracks') && sim_config.reset_tracks
     history_buffer   = [];
     t2tf_db          = [];
     t2tf_eval_metrics = [];
-    t2tf_micro_logs   = [];
+    t2tf_micro_logs   = empty_t2tf_micro_events();
     t2tf_raw_gr_logs   = [];
     last_raw_log_time  = -1;
     rx_gr_tracks       = struct([]);  % 空结构体数组锁定类型, 严禁 []
@@ -137,6 +137,9 @@ if isfield(sim_config, 'reset_tracks') && sim_config.reset_tracks
         mkdir('results');
     end
     save('results/sim_results_lite.mat', 'lite_results');
+    % 重置时立即覆盖旧微观日志，避免新一轮仿真早期误读上一轮事件。
+    save_t2tf_micro_log(t2tf_micro_logs, DATALINK_INTERVAL, ...
+        DATALINK_LATENCY, T2TF_WINDOW_M, T2TF_WINDOW_N);
 end
 
 % --- 初始化各 persistent 变量 ---
@@ -169,9 +172,7 @@ if isempty(t2tf_db)
         'window',{},'window_ptr',{},'confirmed',{},'last_update_time',{});
 end
 if isempty(t2tf_micro_logs)
-    t2tf_micro_logs = struct('time',{},'true_id',{},'ground_id',{},...
-        'platform_id',{},'d2',{},'status',{}, ...
-        'platform_true_id',{},'window_str',{},'ground_pos_ecef',{});
+    t2tf_micro_logs = empty_t2tf_micro_events();
 end
 if isempty(rx_gr_tracks)
     rx_gr_tracks = struct([]);  % persistent 首次进入为 [], 统一锚定为空结构体数组
@@ -319,7 +320,8 @@ while datalink_queue.count > 0
         if ~exist('results', 'dir')
             mkdir('results');
         end
-        save('results/t2tf_micro_log.mat', 't2tf_micro_logs');
+        save_t2tf_micro_log(t2tf_micro_logs, DATALINK_INTERVAL, ...
+            DATALINK_LATENCY, T2TF_WINDOW_M, T2TF_WINDOW_N);
     end
 end
 
@@ -978,7 +980,7 @@ function [platform_tracks, t2tf_db, eval_stat, micro_events, unpacked_array] = c
 
 if isempty(packet) || ~isfield(packet, 'tracks') || isempty(packet.tracks)
     eval_stat    = [];
-    micro_events = [];
+    micro_events = empty_t2tf_micro_events();
     unpacked_array = struct([]);  % [Phase D] 防崩溃空返回
     return;
 end
@@ -1041,7 +1043,7 @@ end
 hist_tracks = get_historical_snapshot(history_buffer, sample_time);
 if isempty(hist_tracks)
     eval_stat    = [];
-    micro_events = [];
+    micro_events = empty_t2tf_micro_events();
     return;  % unpacked_array 已完成赋值, 安全带出 (仅跳过关联)
 end
 
@@ -1055,9 +1057,7 @@ eval_false    = 0;
 % ==========================================
 % ★ 微观埋点收集器
 % ==========================================
-micro_events = struct('time',{},'true_id',{},'ground_id',{},...
-    'platform_id',{},'d2',{},'status',{}, ...
-    'platform_true_id',{},'window_str',{},'ground_pos_ecef',{});
+micro_events = empty_t2tf_micro_events();
 
 n_hist = length(hist_tracks);
 
@@ -1072,6 +1072,8 @@ algo_timer_start = tic;
 % =========================================================================
 cost_matrix = inf(n_gr, n_hist);
 distance_matrix = inf(n_gr, n_hist);
+platform_assoc_states = nan(6, n_hist);
+platform_state_times = nan(1, n_hist);
 
 for i = 1:n_gr
     z_meas = [unpacked_array(i).pos_ecef(:); unpacked_array(i).vel_ecef(:)];  % 6x1
@@ -1086,6 +1088,12 @@ for i = 1:n_gr
                       hist_tracks(j).vel_ecef(:)];
         else
             z_pred = [hist_tracks(j).pos_ecef(:); zeros(3,1)];
+        end
+        % 缓存与 d2 完全相同的历史预测状态，供离线 RMSE 精确复现。
+        platform_assoc_states(:, j) = z_pred;
+        if isfield(hist_tracks(j), 'time') && ...
+                isscalar(hist_tracks(j).time) && isfinite(hist_tracks(j).time)
+            platform_state_times(j) = hist_tracks(j).time;
         end
 
         % --- 6D 预测协方差 (含维度校验防越界) ---
@@ -1168,7 +1176,9 @@ for a = 1:size(assignments, 1)
         if platform_true_id == gr_true_id
             eval_correct = eval_correct + 1;
 
+            micro_event = t2tf_micro_event_template();
             micro_event.time        = current_time;
+            micro_event.sample_time = sample_time;
             micro_event.true_id     = gr_true_id;
             micro_event.ground_id   = msg.id;
             micro_event.platform_id = platform_id;
@@ -1176,12 +1186,19 @@ for a = 1:size(assignments, 1)
             micro_event.status      = 'correct';
             micro_event.platform_true_id = platform_true_id;
             micro_event.ground_pos_ecef  = unpacked.pos_ecef;
+            micro_event.platform_assoc_pos_ecef = ...
+                platform_assoc_states(1:3, plat_idx)';
+            micro_event.platform_assoc_vel_ecef = ...
+                platform_assoc_states(4:6, plat_idx)';
+            micro_event.platform_state_time = platform_state_times(plat_idx);
             micro_event.window_str       = '';
             micro_events(end+1)     = micro_event;
         elseif platform_true_id > 0
             eval_false = eval_false + 1;
 
+            micro_event = t2tf_micro_event_template();
             micro_event.time        = current_time;
+            micro_event.sample_time = sample_time;
             micro_event.true_id     = gr_true_id;
             micro_event.ground_id   = msg.id;
             micro_event.platform_id = platform_id;
@@ -1189,6 +1206,11 @@ for a = 1:size(assignments, 1)
             micro_event.status      = 'false_alarm';
             micro_event.platform_true_id = platform_true_id;
             micro_event.ground_pos_ecef  = unpacked.pos_ecef;
+            micro_event.platform_assoc_pos_ecef = ...
+                platform_assoc_states(1:3, plat_idx)';
+            micro_event.platform_assoc_vel_ecef = ...
+                platform_assoc_states(4:6, plat_idx)';
+            micro_event.platform_state_time = platform_state_times(plat_idx);
             micro_event.window_str       = '';
             micro_events(end+1)     = micro_event;
         end
@@ -1240,7 +1262,9 @@ for u = 1:length(unassoc_gr)
             eval_rejected = eval_rejected + 1;
             min_d2 = min(cost_matrix(gr_idx, :));  % 该地面航迹的最小马氏距离
 
+            micro_event = t2tf_micro_event_template();
             micro_event.time        = current_time;
+            micro_event.sample_time = sample_time;
             micro_event.true_id     = gr_true_id;
             micro_event.ground_id   = msg.id;
             micro_event.platform_id = -1;
@@ -1296,19 +1320,33 @@ for m = 1:length(micro_events)
     curr_gr   = micro_events(m).ground_id;
     curr_plat = micro_events(m).platform_id;
     win_str   = '[无记录]';
+    window_hits = 0;
+    association_confirmed = false;
 
     for e = 1:length(t2tf_db)
         if t2tf_db(e).ground_id == curr_gr
-            if curr_plat == -1 || t2tf_db(e).platform_id == curr_plat
+            if curr_plat == -1
+                % 仅为旧版界面保留窗口字符串；rejected 没有确定配对，
+                % 精确字段 window_hits/association_confirmed 保持默认值。
                 w = t2tf_db(e).window;
                 w_strs = {'❌', '❌', '❌'};
                 w_strs(w) = {'✅'};
                 win_str = sprintf('[%s %s %s]', w_strs{1}, w_strs{2}, w_strs{3});
                 break;
+            elseif t2tf_db(e).platform_id == curr_plat
+                w = t2tf_db(e).window;
+                window_hits = sum(w);
+                w_strs = {'❌', '❌', '❌'};
+                w_strs(w) = {'✅'};
+                win_str = sprintf('[%s %s %s]', w_strs{1}, w_strs{2}, w_strs{3});
+                association_confirmed = logical(t2tf_db(e).confirmed);
+                break;
             end
         end
     end
     micro_events(m).window_str = win_str;
+    micro_events(m).window_hits = window_hits;
+    micro_events(m).association_confirmed = association_confirmed;
 end
 
 % =========================================================================
@@ -1539,4 +1577,51 @@ function sa = ensure_nested_sensor_attrs(sa_in)
             sa.(fn) = template.(fn);
         end
     end
+end
+
+% =========================================================================
+% 局部辅助函数 16: T2TF 微观事件统一模板 [Phase C 精确 RMSE]
+% =========================================================================
+function event = t2tf_micro_event_template()
+event = struct( ...
+    'time', NaN, ...                         % 数据包到达/消费时刻
+    'sample_time', NaN, ...                  % 数据包物理采样时刻
+    'true_id', -1, ...
+    'ground_id', -1, ...
+    'platform_id', -1, ...
+    'd2', Inf, ...
+    'status', '', ...
+    'platform_true_id', -1, ...
+    'window_str', '', ...
+    'window_hits', 0, ...
+    'association_confirmed', false, ...
+    'ground_pos_ecef', [NaN NaN NaN], ...
+    'platform_assoc_pos_ecef', [NaN NaN NaN], ...
+    'platform_assoc_vel_ecef', [NaN NaN NaN], ...
+    'platform_state_time', NaN);
+end
+
+% =========================================================================
+% 局部辅助函数 17: 创建字段顺序固定的空微观事件数组
+% =========================================================================
+function events = empty_t2tf_micro_events()
+events = repmat(t2tf_micro_event_template(), 1, 0);
+end
+
+% =========================================================================
+% 局部辅助函数 18: 保存带 schema 元数据的微观日志
+% =========================================================================
+function save_t2tf_micro_log(t2tf_micro_logs, datalink_interval, ...
+        datalink_latency, window_m, window_n)
+t2tf_micro_log_meta = struct( ...
+    'schema_version', 2, ...
+    'time_semantics', 'packet_arrival_time', ...
+    'rmse_time_field', 'sample_time', ...
+    'rmse_position_field', 'platform_assoc_pos_ecef', ...
+    'datalink_interval_s', datalink_interval, ...
+    'datalink_latency_s', datalink_latency, ...
+    'window_m', window_m, ...
+    'window_n', window_n);
+save('results/t2tf_micro_log.mat', ...
+    't2tf_micro_logs', 't2tf_micro_log_meta');
 end

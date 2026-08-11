@@ -1,6 +1,8 @@
-function plot_track_gantt(mat_file_path)
-    addpath(genpath(pwd));
-% PLOT_TRACK_GANTT 航迹生命周期甘特图与航迹的 3D 空间展示
+function T2TA_tracks_analyze(mat_file_path)
+% T2TA_TRACKS_ANALYZE 航迹生命周期、精确关联 RMSE 与 3D 空间展示
+
+    project_root = fileparts(mfilename('fullpath'));
+    addpath(genpath(project_root));
     
     % ==========================================
     % ★ 绘图样式参数
@@ -9,25 +11,19 @@ function plot_track_gantt(mat_file_path)
     MACRO_MARKER_SIZE    = 12;     
     REJECTED_MARKER_SIZE = 10;     
 
-    % --- 1. 数据加载 ---
-    if nargin < 1
-        mat_file_path = fullfile('results', 't2tf_micro_log.mat');
+    % --- 1. 加载同一结果目录中的微观日志与真值 ---
+    if nargin < 1 || isempty(mat_file_path)
+        mat_file_path = fullfile(project_root, 'results', 't2tf_micro_log.mat');
     end
-    if ~exist(mat_file_path, 'file')
-        error('未找到日志文件: %s。请确认已运行最新版的仿真程序。', mat_file_path);
-    end
-    
-    data = load(mat_file_path);
-    logs = data.t2tf_micro_logs;
-    
-    % ★ 加载真值数据 (用于 3D 绘制与起点标记)
-    res_file = fullfile('results', 'sim_results_lite.mat');
-    if exist(res_file, 'file')
-        data_lite = load(res_file);
-        gt = data_lite.lite_results.ground_truth;
-        sim_config = data_lite.lite_results.sim_config;
-    else
-        error('未找到 sim_results_lite.mat，无法绘制上帝视角真值！请先运行仿真。');
+    [logs, gt, sim_config, micro_meta, spatial_file] = ...
+        load_analysis_inputs(mat_file_path);
+
+    rmse_options = struct();
+    if isfield(micro_meta, 'datalink_interval_s') && ...
+            isscalar(micro_meta.datalink_interval_s) && ...
+            isfinite(micro_meta.datalink_interval_s) && ...
+            micro_meta.datalink_interval_s > 0
+        rmse_options.max_gap_s = micro_meta.datalink_interval_s + 0.5;
     end
 
     % --- 2. 构建 UI 界面 ---
@@ -82,6 +78,7 @@ function plot_track_gantt(mat_file_path)
     CHUNK_SIZE = 25; 
     n_chunks = ceil(length(u_ids) / CHUNK_SIZE);
     ax_macros = gobjects(n_chunks, 1);
+    tab_handles = gobjects(n_chunks, 1);
     chunk_id_list = cell(n_chunks, 1);
     
     for k = 1:n_chunks
@@ -91,6 +88,7 @@ function plot_track_gantt(mat_file_path)
         chunk_id_list{k} = c_ids;
         
         t = uitab(tg_macro, 'Title', sprintf('目标 %d ~ %d', min(c_ids), max(c_ids)), 'BackgroundColor', 'w');
+        tab_handles(k) = t;
         ax = uiaxes(uigridlayout(t, [1, 1], 'Padding', [0 0 0 0]));
         ax.Layout.Row = 1; ax.Layout.Column = 1;
         hold(ax, 'on'); grid(ax, 'on'); 
@@ -107,8 +105,7 @@ function plot_track_gantt(mat_file_path)
             
             for e = 1:length(sub_logs)
                 if strcmp(sub_logs(e).status, 'correct')
-                    num_hits = length(strfind(sub_logs(e).window_str, '✅'));
-                    if num_hits >= 2
+                    if event_is_confirmed(sub_logs(e))
                         sub_logs(e).disp_status = 'confirmed';    
                     else
                         sub_logs(e).disp_status = 'establishing'; 
@@ -166,17 +163,25 @@ function plot_track_gantt(mat_file_path)
     t_data{1, 1} = true;
     tbl_targets.Data = t_data;
     btn_3d.Enable = 'on';
-    update_micro_view(ax_micro, lbl_title, btn_3d, logs, current_selected_tid);
+    update_micro_view(ax_micro, lbl_title, logs, current_selected_tid, ...
+        gt, rmse_options);
     
-    set(fig, 'WindowButtonDownFcn', @(src, event) captureClick(src, tg_macro, ax_macros, chunk_id_list, ax_micro, lbl_title, btn_3d, logs, tbl_targets));
+    set(fig, 'WindowButtonDownFcn', @(src, event) captureClick(src, ...
+        tg_macro, tab_handles, ax_macros, chunk_id_list, ax_micro, lbl_title, ...
+        btn_3d, logs, tbl_targets, gt, rmse_options));
     
     % ★ 升级: 从表格读取选中的目标列表，传递给 3D 绘图
-    btn_3d.ButtonPushedFcn = @(src, event) open_3d_viewer_from_table(tbl_targets, logs, gt, sim_config);
+    btn_3d.ButtonPushedFcn = @(src, event) open_3d_viewer_from_table( ...
+        tbl_targets, logs, gt, sim_config, spatial_file, fig);
 
-    function captureClick(~, tg_macro, ax_macros, chunk_id_list, ax_micro, lbl_title, btn_3d, logs, tbl_targets)
-        active_idx = find(tg_macro.Children == tg_macro.SelectedTab, 1);
+    function captureClick(fig_handle, tg_macro, tab_handles, ax_macros, chunk_id_list, ...
+            ax_micro, lbl_title, btn_3d, logs, tbl_targets, gt, rmse_options)
+        active_idx = find(tab_handles == tg_macro.SelectedTab, 1);
         if isempty(active_idx), return; end
         ax_macro = ax_macros(active_idx);
+        if ~click_is_inside_axes(fig_handle, ax_macro)
+            return;
+        end
         c_ids = chunk_id_list{active_idx};
         cp = ax_macro.CurrentPoint; clk_x = cp(1,1); clk_y = cp(1,2);
         xl = ax_macro.XLim; yl = ax_macro.YLim;
@@ -196,21 +201,24 @@ function plot_track_gantt(mat_file_path)
         tbl_targets.Data = t_data_now;
         
         update_btn_state(tbl_targets, btn_3d);
-        update_micro_view(ax_micro, lbl_title, btn_3d, logs, clicked_tid);
+        update_micro_view(ax_micro, lbl_title, logs, clicked_tid, ...
+            gt, rmse_options);
     end
 
-    function open_3d_viewer_from_table(tbl, logs, gt, sim_config)
+    function open_3d_viewer_from_table(tbl, logs, gt, sim_config, ...
+            spatial_file, parent_fig)
         selected_flags = cell2mat(tbl.Data(:, 1));
         tid_list = tbl.UserData(selected_flags);
         if isempty(tid_list), return; end
-        open_3d_viewer(tid_list, logs, gt, sim_config);
+        open_3d_viewer(tid_list, logs, gt, sim_config, ...
+            spatial_file, parent_fig);
     end
 end
 
 % =========================================================================
 % 2D 微观视图更新函数 (保持单目标显示)
 % =========================================================================
-function update_micro_view(ax, lbl_title, btn_3d, logs, tid)
+function update_micro_view(ax, lbl_title, logs, tid, gt, rmse_options)
     cla(ax); 
     lbl_title.Text = sprintf('关联判定详细信息: 物理真相层 T%d 航迹的全周期关联行为', tid);
     
@@ -240,14 +248,13 @@ function update_micro_view(ax, lbl_title, btn_3d, logs, tid)
         ev = sub_logs(j);
         offset_y = 2.15 + mod(j,2)*0.3; 
         
-        win_info = ''; num_hits = 0;
+        win_info = '';
         if isfield(ev, 'window_str') && ~isempty(ev.window_str)
             win_info = sprintf('\n%s', ev.window_str);
-            num_hits = length(strfind(ev.window_str, '✅'));
         end
         
         if strcmp(ev.status, 'correct')
-            if num_hits >= 2
+            if event_is_confirmed(ev)
                 plot(ax, [ev.time, ev.time], [1.15, 2.85], '--', 'Color', [0.2 0.8 0.2], 'LineWidth', 1.5);
                 plot(ax, ev.time, 2, 'o', 'MarkerFaceColor', [0.2 0.8 0.2], 'MarkerEdgeColor', 'w', 'MarkerSize', 8);
                 text(ax, ev.time, offset_y, sprintf('t=%.1fs%s', ev.time, win_info), 'Color', [0.1 0.6 0.1], 'FontSize', 9, 'HorizontalAlignment', 'center');
@@ -266,19 +273,76 @@ function update_micro_view(ax, lbl_title, btn_3d, logs, tid)
             text(ax, ev.time, offset_y, sprintf('t=%.1fs\n门限拒绝%s', ev.time, win_info), 'Color', [0.4 0.4 0.4], 'FontSize', 9, 'HorizontalAlignment', 'center');
         end
     end
+
+    rmse_result = compute_t2ta_rmse(logs, gt, tid, rmse_options);
+    render_rmse_overlay(ax, rmse_result);
+    if rmse_result.available && rmse_result.valid_count > 0
+        lbl_title.Text = sprintf([ ...
+            '物理真相 T%d 关联行为 | 精确历史状态 RMSE %.1f m (%d 样本)'], ...
+            tid, rmse_result.total_rmse_m, rmse_result.valid_count);
+    elseif rmse_result.available
+        lbl_title.Text = sprintf('物理真相 T%d 关联行为 | %s', ...
+            tid, rmse_result.message);
+    else
+        lbl_title.Text = sprintf('物理真相 T%d 关联行为 | RMSE不可用: %s', ...
+            tid, rmse_result.message);
+    end
     
     ax.YTick = [1, 2, 3]; ax.YTickLabel = {'地面雷达跟踪段', '滑窗判定层 (M/N)', '机载平台跟踪段'};
-    ylim(ax, [0.5, 3.8]); xlim(ax, [max(0, min([sub_logs.time])-10), max([sub_logs.time])+15]);
-    xlabel(ax, '仿真时间 (s)', 'FontWeight', 'bold');
-end
+    
+    % ★ 修正：将 ylim 从 4.15 改回 3.8，去除图表顶部多余的空白
+    ylim(ax, [0.5, 3.8]); 
+    xlim(ax, [max(0, min([sub_logs.time])-10), max([sub_logs.time])+15]);
+    xlabel(ax, '数据链报文到达时间 (s)', 'FontWeight', 'bold');
 
+    % =========================================================
+    % ★ 右上角：重新绘制全周期关联总质量统计面板
+    % =========================================================
+    total_frames = length(sub_logs);
+    confirmed_correct_frames = 0;  
+    
+    for k_idx = 1:total_frames
+        ev_stat = sub_logs(k_idx);
+        % 复用已经封装好的 event_is_confirmed 函数判定达标状态
+        if strcmp(ev_stat.status, 'correct') && event_is_confirmed(ev_stat)
+            confirmed_correct_frames = confirmed_correct_frames + 1;
+        end
+    end
+    
+    if total_frames > 0
+        ratio = (confirmed_correct_frames / total_frames) * 100;
+    else
+        ratio = 0;
+    end
+    
+    stats_str = sprintf(' 关联总帧数 : %d 帧\n 正确关联帧数 : %d 帧\n 正确率 : %.1f%% ', ...
+                        total_frames, confirmed_correct_frames, ratio);
+                    
+    x_min_val = ax.XLim(1);
+    x_max_val = ax.XLim(2);
+    x_pos = x_max_val - (x_max_val - x_min_val) * 0.02; 
+    
+    % ★ 修正：将面板悬浮位置也降回 Y=3.7
+    y_pos = 3.7; 
+    
+    text(ax, x_pos, y_pos, stats_str, ...
+         'HorizontalAlignment', 'right', ...   
+         'VerticalAlignment', 'top', ...       
+         'FontSize', 11, ...
+         'FontWeight', 'bold', ...
+         'Color', [0.1 0.4 0.7], ...           
+         'BackgroundColor', [0.94 0.97 1.0], ...
+         'EdgeColor', [0.6 0.8 0.9], ...       
+         'Margin', 6);
+end
 % =========================================================================
 % ★ 核心升级: 3D 空间支持多目标提取与对比渲染
 % =========================================================================
-function open_3d_viewer(tid_list, micro_logs, gt, sim_config)
-    spatial_file = fullfile('results', 't2tf_3d_spatial_log.mat');
+function open_3d_viewer(tid_list, micro_logs, gt, sim_config, ...
+        spatial_file, parent_fig)
     if ~exist(spatial_file, 'file')
-        uialert(gcf, '未找到 3D 空间快照文件。请确认仿真已生成该文件。', '缺少数据');
+        uialert(parent_fig, sprintf('未找到 3D 空间快照文件:\n%s', ...
+            spatial_file), '缺少数据');
         return;
     end
     
@@ -288,8 +352,22 @@ function open_3d_viewer(tid_list, micro_logs, gt, sim_config)
         title_str = sprintf('3D 空间还原 - 多目标对比视图 (选中 %d 个目标)', length(tid_list));
     end
     
-    h = uiprogressdlg(gcf, 'Title', '正在重建 3D 物理空间', 'Message', '正在聚合多目标与错联数据...', 'Indeterminate', 'on');
-    data3d = load(spatial_file);
+    h = uiprogressdlg(parent_fig, 'Title', '正在重建 3D 物理空间', ...
+        'Message', '正在聚合多目标与错联数据...', 'Indeterminate', 'on');
+    progress_cleanup = onCleanup(@() close_progress_dialog(h)); %#ok<NASGU>
+    try
+        data3d = load(spatial_file, 't2tf_3d_spatial_log');
+    catch load_error
+        uialert(parent_fig, sprintf('空间日志读取失败:\n%s', ...
+            load_error.message), '数据错误');
+        return;
+    end
+    if ~isfield(data3d, 't2tf_3d_spatial_log') || ...
+            ~validate_spatial_log(data3d.t2tf_3d_spatial_log)
+        uialert(parent_fig, '空间日志结构不兼容，请重新运行仿真。', ...
+            '数据错误');
+        return;
+    end
     spatial_log = data3d.t2tf_3d_spatial_log;
     
     % ★ 提取所有选中目标的日志汇总
@@ -324,7 +402,7 @@ function open_3d_viewer(tid_list, micro_logs, gt, sim_config)
         enu = (R_enu * (ecef_pts - ref_ecef)')'; 
     end
 
-    ownship_ecef = reshape([snapshots.ownship_pos_ecef], 3, [])';
+    ownship_ecef = extract_ownship_ecef(snapshots);
     ownship_enu  = local_ecef2enu(ownship_ecef);
     
     plat_enus = cell(length(p_ids), 1);
@@ -335,14 +413,18 @@ function open_3d_viewer(tid_list, micro_logs, gt, sim_config)
     dl_pts_enu = []; dl_times = []; dl_status = {};
     for i = 1:length(sub_logs)
         ev = sub_logs(i);
-        if isfield(ev, 'ground_pos_ecef') && ~isempty(ev.ground_pos_ecef)
-            dl_pts_enu(end+1, :) = local_ecef2enu(ev.ground_pos_ecef);
+        if isfield(ev, 'ground_pos_ecef') && ...
+                isnumeric(ev.ground_pos_ecef) && ...
+                numel(ev.ground_pos_ecef) == 3 && ...
+                all(isfinite(ev.ground_pos_ecef))
+            dl_pts_enu(end+1, :) = local_ecef2enu( ...
+                reshape(ev.ground_pos_ecef, 1, 3));
             dl_times(end+1)      = ev.time;
             dl_status{end+1}     = ev.status;
         end
     end
     
-    close(h);
+    close_progress_dialog(h);
     
     % --- 绘制窗口 ---
     fig3d = uifigure('Name', title_str, 'Position', [100, 100, 1200, 900], 'Color', 'w');
@@ -379,10 +461,9 @@ function open_3d_viewer(tid_list, micro_logs, gt, sim_config)
         if isempty(gt_idx), return; end
         
         traj = gt.target_traj(gt_idx);
-        v_idx = find(traj.time > 0);
-        if isempty(v_idx), return; end
-        
-        enu = local_ecef2enu(traj.pos_ecef(:, v_idx)');
+        ecef_truth = extract_truth_ecef(traj);
+        if isempty(ecef_truth), return; end
+        enu = local_ecef2enu(ecef_truth);
         
         plot3(ax, enu(:,1), enu(:,2), enu(:,3), '-', 'Color', c, 'LineWidth', l_width, 'DisplayName', name);
         plot3(ax, enu(:,1), enu(:,2), zeros(size(enu(:,3))), '-', 'Color', [0.9 0.9 0.9], 'HandleVisibility', 'off'); 
@@ -442,11 +523,299 @@ end
 function enu_traj = extract_traj_enu(snapshots, field_name, target_id, ecef2enu_func)
     ecef_pts = [];
     for i = 1:length(snapshots)
+        if ~isfield(snapshots(i), field_name)
+            continue;
+        end
         items = snapshots(i).(field_name);
-        if ~isempty(items)
+        if isstruct(items) && ~isempty(items) && ...
+                isfield(items, 'id') && isfield(items, 'pos_ecef')
             idx = find([items.id] == target_id, 1);
-            if ~isempty(idx), ecef_pts(end+1, :) = items(idx).pos_ecef; end
+            if ~isempty(idx) && isnumeric(items(idx).pos_ecef) && ...
+                    numel(items(idx).pos_ecef) == 3 && ...
+                    all(isfinite(items(idx).pos_ecef))
+                ecef_pts(end+1, :) = reshape(items(idx).pos_ecef, 1, 3); %#ok<AGROW>
+            end
         end
     end
     enu_traj = ecef2enu_func(ecef_pts);
+end
+
+function [logs, gt, sim_config, micro_meta, spatial_file] = ...
+        load_analysis_inputs(mat_file_path)
+    if isstring(mat_file_path)
+        if ~isscalar(mat_file_path)
+            error('T2TA:InvalidPath', '日志路径必须是单个字符串。');
+        end
+        mat_file_path = char(mat_file_path);
+    end
+    if ~ischar(mat_file_path) || isempty(mat_file_path)
+        error('T2TA:InvalidPath', '日志路径必须是非空字符向量或字符串。');
+    end
+    if ~exist(mat_file_path, 'file')
+        error('T2TA:MissingMicroLog', ...
+            '未找到日志文件: %s。请先运行最新版仿真。', mat_file_path);
+    end
+
+    results_dir = fileparts(mat_file_path);
+    if isempty(results_dir)
+        results_dir = pwd;
+    end
+    lite_file = fullfile(results_dir, 'sim_results_lite.mat');
+    spatial_file = fullfile(results_dir, 't2tf_3d_spatial_log.mat');
+
+    try
+        file_variables = whos('-file', mat_file_path);
+        variable_names = {file_variables.name};
+        requested_variables = {'t2tf_micro_logs'};
+        if ismember('t2tf_micro_log_meta', variable_names)
+            requested_variables{end + 1} = 't2tf_micro_log_meta';
+        end
+        data = load(mat_file_path, requested_variables{:});
+    catch load_error
+        error('T2TA:MicroLogReadFailed', ...
+            '微观日志读取失败: %s', load_error.message);
+    end
+    if ~isfield(data, 't2tf_micro_logs') || ~isstruct(data.t2tf_micro_logs)
+        error('T2TA:InvalidMicroLog', ...
+            '日志缺少结构体变量 t2tf_micro_logs。');
+    end
+    logs = data.t2tf_micro_logs;
+    if isempty(logs)
+        error('T2TA:EmptyMicroLog', ...
+            '微观日志尚无可分析事件，请等待至少一个数据链报文到达。');
+    end
+    base_fields = {'time', 'true_id', 'ground_id', 'platform_id', 'status'};
+    missing_fields = base_fields(~isfield(logs, base_fields));
+    if ~isempty(missing_fields)
+        error('T2TA:InvalidMicroLog', ...
+            '微观日志缺少字段: %s。', strjoin(missing_fields, ', '));
+    end
+    logs = normalize_legacy_log_fields(logs);
+    for event_index = 1:numel(logs)
+        scalar_fields = {'time', 'true_id', 'ground_id', 'platform_id'};
+        for field_index = 1:numel(scalar_fields)
+            field_name = scalar_fields{field_index};
+            value = logs(event_index).(field_name);
+            if ~isnumeric(value) || ~isscalar(value) || ~isfinite(value)
+                error('T2TA:InvalidMicroLog', ...
+                    '第 %d 个事件的 %s 必须是有限数值标量。', ...
+                    event_index, field_name);
+            end
+        end
+        if isstring(logs(event_index).status) && ...
+                isscalar(logs(event_index).status)
+            logs(event_index).status = char(logs(event_index).status);
+        elseif ~ischar(logs(event_index).status)
+            error('T2TA:InvalidMicroLog', ...
+                '第 %d 个事件的 status 必须是字符向量或字符串。', event_index);
+        end
+    end
+    logs = logs([logs.true_id] > 0);
+    if isempty(logs)
+        error('T2TA:EmptyMicroLog', '微观日志中没有有效真实目标事件。');
+    end
+    micro_meta = struct();
+    if isfield(data, 't2tf_micro_log_meta') && ...
+            isstruct(data.t2tf_micro_log_meta) && ...
+            isscalar(data.t2tf_micro_log_meta)
+        micro_meta = data.t2tf_micro_log_meta;
+    end
+
+    if ~exist(lite_file, 'file')
+        error('T2TA:MissingTruth', ...
+            '未找到同批次真值文件: %s。', lite_file);
+    end
+    try
+        data_lite = load(lite_file, 'lite_results');
+    catch load_error
+        error('T2TA:TruthReadFailed', ...
+            '真值文件读取失败: %s', load_error.message);
+    end
+    if ~isfield(data_lite, 'lite_results') || ...
+            ~isstruct(data_lite.lite_results) || ...
+            ~isfield(data_lite.lite_results, 'ground_truth') || ...
+            ~isfield(data_lite.lite_results, 'sim_config')
+        error('T2TA:InvalidTruth', ...
+            'sim_results_lite.mat 缺少 ground_truth 或 sim_config。');
+    end
+    gt = data_lite.lite_results.ground_truth;
+    sim_config = data_lite.lite_results.sim_config;
+    if ~isstruct(gt) || ~isfield(gt, 'target_info') || ...
+            ~isfield(gt, 'target_traj')
+        error('T2TA:InvalidTruth', ...
+            'ground_truth 缺少 target_info 或 target_traj。');
+    end
+    if ~isstruct(sim_config) || ~isfield(sim_config, 'ref_lla') || ...
+            ~isnumeric(sim_config.ref_lla) || numel(sim_config.ref_lla) ~= 3 || ...
+            any(~isfinite(sim_config.ref_lla))
+        error('T2TA:InvalidTruth', 'sim_config.ref_lla 不是有效的三元素坐标。');
+    end
+end
+
+function logs = normalize_legacy_log_fields(logs)
+    optional_fields = {'d2', 'platform_true_id', 'window_str', ...
+        'ground_pos_ecef'};
+    optional_defaults = {NaN, -1, '', []};
+    for field_index = 1:numel(optional_fields)
+        field_name = optional_fields{field_index};
+        if isfield(logs, field_name)
+            continue;
+        end
+        default_value = optional_defaults{field_index};
+        for event_index = 1:numel(logs)
+            logs(event_index).(field_name) = default_value;
+        end
+    end
+end
+
+function confirmed = event_is_confirmed(event)
+    confirmed = false;
+    if isfield(event, 'association_confirmed') && ...
+            isscalar(event.association_confirmed)
+        value = event.association_confirmed;
+        if islogical(value)
+            confirmed = value;
+            return;
+        elseif isnumeric(value) && isfinite(value)
+            confirmed = value ~= 0;
+            return;
+        end
+    end
+    if isfield(event, 'window_hits') && isnumeric(event.window_hits) && ...
+            isscalar(event.window_hits) && isfinite(event.window_hits)
+        confirmed = event.window_hits >= 2;
+        return;
+    end
+    if isfield(event, 'window_str') && ~isempty(event.window_str)
+        confirmed = length(strfind(event.window_str, '✅')) >= 2;
+    end
+end
+
+function inside = click_is_inside_axes(fig_handle, expected_axes)
+    inside = false;
+    try
+        object = hittest(fig_handle);
+        while ~isempty(object) && isvalid(object)
+            if isequal(object, expected_axes)
+                inside = true;
+                return;
+            end
+            if isequal(object, fig_handle) || ~isprop(object, 'Parent')
+                return;
+            end
+            object = object.Parent;
+        end
+    catch
+        inside = false;
+    end
+end
+
+function render_rmse_overlay(ax, rmse_result)
+    if ~rmse_result.available || isempty(rmse_result.samples)
+        return;
+    end
+
+    % 1. 绘制单帧 RMSE (黄框，保留防重叠交错设计，精简文字)
+    samples = rmse_result.samples;
+    for index = 1:numel(samples)
+        sample = samples(index);
+        % 利用 mod 使得高度在 1.36 和 1.54 之间交错，完美防重叠
+        label_y = 1.36 + mod(index, 2) * 0.18;
+        text(ax, sample.arrival_time, label_y, ...
+            sprintf('%.1fm', sample.position_error_m), ...
+            'HorizontalAlignment', 'center', ...
+            'VerticalAlignment', 'middle', ...
+            'FontSize', 8, 'FontWeight', 'bold', ...
+            'Color', [0.65 0.45 0.0], ...
+            'BackgroundColor', [1.0 0.98 0.88], ...
+            'EdgeColor', [0.9 0.7 0.1], ...
+            'Margin', 2, 'Clipping', 'on');
+    end
+
+    % 2. 绘制连续段平均 RMSE (蓝框及箭头，悬挂于 Y=3 的下方)
+    segments = rmse_result.segments;
+    for index = 1:numel(segments)
+        segment = segments(index);
+        if segment.sample_count < 2 || ...
+                ~isfinite(segment.start_arrival_time) || ...
+                ~isfinite(segment.end_arrival_time)
+            continue;
+        end
+        x_start = segment.start_arrival_time;
+        x_end = segment.end_arrival_time;
+        x_center = mean([x_start, x_end]);
+        
+        % 绘制蓝色双向箭头 (悬挂高度 Y=2.65)
+        plot(ax, [x_start, x_end], [2.65, 2.65], '-', ...
+            'Color', [0.2 0.4 0.8], 'LineWidth', 1.5);
+        plot(ax, x_start, 2.65, '<', 'Color', [0.2 0.4 0.8], ...
+            'MarkerFaceColor', [0.2 0.4 0.8], 'MarkerSize', 5);
+        plot(ax, x_end, 2.65, '>', 'Color', [0.2 0.4 0.8], ...
+            'MarkerFaceColor', [0.2 0.4 0.8], 'MarkerSize', 5);
+            
+        % 绘制简洁版平均 RMSE (紧贴箭头上方 Y=2.85)
+        text(ax, x_center, 2.85, ...
+            sprintf('平均RMSE: %.1fm', segment.rmse_m), ...
+            'HorizontalAlignment', 'center', ...
+            'VerticalAlignment', 'bottom', ...
+            'FontSize', 9, 'FontWeight', 'bold', ...
+            'Color', [0.1 0.3 0.7], ...
+            'BackgroundColor', [0.93 0.96 1.0], ...
+            'EdgeColor', [0.5 0.7 0.9], ...
+            'Margin', 2, 'Clipping', 'on');
+    end
+end
+
+function ok = validate_spatial_log(spatial_log)
+    ok = isstruct(spatial_log) && isscalar(spatial_log) && ...
+        isfield(spatial_log, 'snapshots') && ...
+        isstruct(spatial_log.snapshots) && ...
+        ~isempty(spatial_log.snapshots) && ...
+        isfield(spatial_log.snapshots, 'ownship_pos_ecef');
+end
+
+function ownship_ecef = extract_ownship_ecef(snapshots)
+    ownship_ecef = zeros(0, 3);
+    for index = 1:numel(snapshots)
+        if ~isfield(snapshots(index), 'ownship_pos_ecef')
+            continue;
+        end
+        position = snapshots(index).ownship_pos_ecef;
+        if isnumeric(position) && numel(position) == 3 && ...
+                all(isfinite(position))
+            ownship_ecef(end + 1, :) = reshape(position, 1, 3); %#ok<AGROW>
+        end
+    end
+end
+
+function ecef_truth = extract_truth_ecef(trajectory)
+    ecef_truth = zeros(0, 3);
+    if ~isstruct(trajectory) || ~isfield(trajectory, 'time') || ...
+            ~isfield(trajectory, 'pos_ecef') || ...
+            ~isnumeric(trajectory.time) || ~isnumeric(trajectory.pos_ecef)
+        return;
+    end
+    time = trajectory.time(:)';
+    position = trajectory.pos_ecef;
+    if size(position, 1) ~= 3 && size(position, 2) == 3
+        position = position';
+    end
+    if size(position, 1) ~= 3
+        return;
+    end
+    count = min(numel(time), size(position, 2));
+    time = time(1:count);
+    position = position(:, 1:count);
+    valid = isfinite(time) & time > 0 & all(isfinite(position), 1);
+    ecef_truth = position(:, valid)';
+end
+
+function close_progress_dialog(dialog_handle)
+    try
+        if ~isempty(dialog_handle) && isvalid(dialog_handle)
+            close(dialog_handle);
+        end
+    catch
+        % 关闭父窗口时进度框可能已被 MATLAB 自动销毁，无需再次处理。
+    end
 end
