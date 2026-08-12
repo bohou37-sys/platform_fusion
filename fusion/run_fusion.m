@@ -279,33 +279,7 @@ function [tracks, identity, threat, diagnostics] = run_fusion(preprocessed, sim_
         end
     end
 
-    % 若子模块均返回空 (真相数据不可用时的后备), 用之前的占位逻辑
-    if isempty(tracks) && isfield(preprocessed, 'ground_truth_ref') && ...
-            isfield(preprocessed, 'step')
-        gt   = preprocessed.ground_truth_ref;
-        step = preprocessed.step;
-        n    = gt.n_targets;
-
-        tracks   = repmat(struct('id', 0, 'time', 0, 'pos_ecef', [], ...
-                                 'vel_ecef', [], 'cov', [], ...
-                                 'status', 'confirmed', 'source', 'fallback'), 1, n);
-        identity = repmat(struct('id', 0, 'affil', 0, 'label', '待识别', ...
-                                 'conf', 0, 'iff_code', -1), 1, n);
-        threat   = repmat(struct('id', 0, 'level', 0, 'tau_s', NaN, ...
-                                 'alert', 'none'), 1, n);
-
-        for i = 1:n
-            pos_true = gt.target_traj(i).pos_ecef(:, step)';
-            vel_true = gt.target_traj(i).vel_ecef(:, step)';
-            tracks(i).id       = gt.target_info(i).id;
-            tracks(i).time     = preprocessed.time;
-            tracks(i).pos_ecef = pos_true + randn(1, 3) * 80;
-            tracks(i).vel_ecef = vel_true;
-            tracks(i).cov      = eye(6) * 80^2;
-            identity(i).id     = tracks(i).id;
-            threat(i).id       = tracks(i).id;
-        end
-    end
+    
 
     diagnostics.system_tracks = tracks;
     diagnostics.timing.total_s = toc(total_timer);
