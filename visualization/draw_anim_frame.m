@@ -7,7 +7,15 @@ function draw_anim_frame(anim_data, frame_idx)
         frame_idx = anim_data.n_steps;
     end
 
-    idx = 1:frame_idx;
+    max_history_steps = frame_idx;
+    if isfield(anim_data, 'display_max_history_steps')
+        max_history_steps = anim_data.display_max_history_steps;
+    end
+    max_points = 500;
+    if isfield(anim_data, 'display_max_points')
+        max_points = anim_data.display_max_points;
+    end
+    idx = select_display_indices(frame_idx, max_history_steps, max_points);
     t_now = frame_idx * anim_data.dt;
 
     % ===== 更新本机 =====
