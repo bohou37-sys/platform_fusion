@@ -6,7 +6,7 @@ function platform_tracks = run_platform_fusion(onboard_meas, ownship_state, sim_
 %
 %   输出字段：
 %     id, time, pos_ecef, vel_ecef, cov, status, source, sensor_attrs,
-%     target_id_true
+%     sensor_batch_bindings, target_id_true
 %   status 取 tentative / confirmed / coasting。
 %   target_id_true仅供仿真评估，不参与关联、滤波或航迹管理。
 
@@ -122,7 +122,8 @@ if isempty(platform_tracks)
     return;
 end
 required_fields = {'id', 'time', 'pos_ecef', 'vel_ecef', 'cov', ...
-    'status', 'source', 'sensor_attrs', 'target_id_true'};
+    'status', 'source', 'sensor_attrs', 'sensor_batch_bindings', ...
+    'target_id_true'};
 missing = required_fields(~isfield(platform_tracks, required_fields));
 if ~isempty(missing)
     error('run_platform_fusion:InvalidOutput', ...

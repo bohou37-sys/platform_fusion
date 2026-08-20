@@ -727,7 +727,11 @@ fieldNames = {'kinematicHitCount', 'consecutiveKinematicHitCount', ...
     'kinematicHistoryCount', 'kinematicTimeHistory', ...
     'kinematicPositionHistory', 'sensorAttrs', ...
     'sourceTrackLastTime', 'sourceTrackBindCount', ...
-    'pendingSourceTrackId', 'pendingSourceTrackCount'};
+    'pendingSourceTrackId', 'pendingSourceTrackCount', ...
+    'recognitionSourceTrackId', 'recognitionSourceTrackLastTime', ...
+    'recognitionSourceTrackBindCount', ...
+    'pendingRecognitionSourceTrackId', ...
+    'pendingRecognitionSourceTrackCount'};
 for fieldIndex = 1:numel(fieldNames)
     fieldName = fieldNames{fieldIndex};
     if isfield(trackBank, fieldName)
@@ -1398,6 +1402,37 @@ for sensorId = 1:sensorNumber
         primary.sourceTrackBindCount(sensorId) = max( ...
             primary.sourceTrackBindCount(sensorId), ...
             secondary.sourceTrackBindCount(sensorId));
+    end
+end
+primary = merge_recognition_source_track_bindings(primary, secondary);
+end
+
+function primary = merge_recognition_source_track_bindings(primary, secondary)
+if ~isfield(primary, 'recognitionSourceTrackId') || ...
+        ~isfield(secondary, 'recognitionSourceTrackId')
+    return;
+end
+sensorNumber = min(numel(primary.recognitionSourceTrackId), ...
+    numel(secondary.recognitionSourceTrackId));
+for sensorId = 1:sensorNumber
+    primaryId = primary.recognitionSourceTrackId(sensorId);
+    secondaryId = secondary.recognitionSourceTrackId(sensorId);
+    primaryTime = primary.recognitionSourceTrackLastTime(sensorId);
+    secondaryTime = secondary.recognitionSourceTrackLastTime(sensorId);
+    if ~is_valid_local_track_id(primaryId) || ...
+            (is_valid_local_track_id(secondaryId) && ...
+            (~isfinite(primaryTime) || ...
+            (isfinite(secondaryTime) && secondaryTime > primaryTime)))
+        primary.recognitionSourceTrackId(sensorId) = secondaryId;
+        primary.recognitionSourceTrackLastTime(sensorId) = secondaryTime;
+        primary.recognitionSourceTrackBindCount(sensorId) = ...
+            secondary.recognitionSourceTrackBindCount(sensorId);
+    elseif primaryId == secondaryId && is_valid_local_track_id(primaryId)
+        primary.recognitionSourceTrackLastTime(sensorId) = max( ...
+            primaryTime, secondaryTime);
+        primary.recognitionSourceTrackBindCount(sensorId) = max( ...
+            primary.recognitionSourceTrackBindCount(sensorId), ...
+            secondary.recognitionSourceTrackBindCount(sensorId));
     end
 end
 end
@@ -2916,6 +2951,9 @@ end
 track.quality = max(track.quality, measurement.quality);
 sensorId = measurement.sensorId;
 if sensorId <= numel(track.sourceTrackId)
+    % 所有实际关联报告均维护识别专用绑定；它不会参与平台融合的
+    % 直分配、起批、失配计数或生命周期。
+    track = update_recognition_source_track_binding(track, measurement, config);
     % 只有能独立提供完整三维位置的报告才能建立/刷新源批号绑定。
     % EOIR/ESM 可在MDA中独占更新既有航迹，但不得借此形成确定绑定。
     bindingAllowed = is_position_capable_measurement(measurement);
@@ -2924,6 +2962,51 @@ if sensorId <= numel(track.sourceTrackId)
     end
     if isfield(measurement, 'reportedAttributes')
         track.sensorAttrs{sensorId} = measurement.reportedAttributes;
+    end
+end
+end
+
+function track = update_recognition_source_track_binding(track, measurement, config)
+sensorId = measurement.sensorId;
+localTrackId = measurement.trackId;
+if ~is_valid_local_track_id(localTrackId) || sensorId < 1 || ...
+        sensorId > numel(track.recognitionSourceTrackId)
+    return;
+end
+maximumAge = config_value(config, 'localTrackBindingMaximumAgeSecond', 2.0);
+rebindHitCount = max(1, round(config_value(config, ...
+    'localTrackRebindHitCount', 2)));
+currentId = track.recognitionSourceTrackId(sensorId);
+lastTime = track.recognitionSourceTrackLastTime(sensorId);
+bindingFresh = local_track_binding_is_fresh( ...
+    lastTime, measurement.time, maximumAge);
+
+if ~is_valid_local_track_id(currentId) || ~bindingFresh
+    track.recognitionSourceTrackId(sensorId) = localTrackId;
+    track.recognitionSourceTrackLastTime(sensorId) = measurement.time;
+    track.recognitionSourceTrackBindCount(sensorId) = 1;
+    track.pendingRecognitionSourceTrackId(sensorId) = 0;
+    track.pendingRecognitionSourceTrackCount(sensorId) = 0;
+elseif currentId == localTrackId
+    track.recognitionSourceTrackLastTime(sensorId) = measurement.time;
+    track.recognitionSourceTrackBindCount(sensorId) = ...
+        track.recognitionSourceTrackBindCount(sensorId) + 1;
+    track.pendingRecognitionSourceTrackId(sensorId) = 0;
+    track.pendingRecognitionSourceTrackCount(sensorId) = 0;
+else
+    if track.pendingRecognitionSourceTrackId(sensorId) == localTrackId
+        track.pendingRecognitionSourceTrackCount(sensorId) = ...
+            track.pendingRecognitionSourceTrackCount(sensorId) + 1;
+    else
+        track.pendingRecognitionSourceTrackId(sensorId) = localTrackId;
+        track.pendingRecognitionSourceTrackCount(sensorId) = 1;
+    end
+    if track.pendingRecognitionSourceTrackCount(sensorId) >= rebindHitCount
+        track.recognitionSourceTrackId(sensorId) = localTrackId;
+        track.recognitionSourceTrackLastTime(sensorId) = measurement.time;
+        track.recognitionSourceTrackBindCount(sensorId) = 1;
+        track.pendingRecognitionSourceTrackId(sensorId) = 0;
+        track.pendingRecognitionSourceTrackCount(sensorId) = 0;
     end
 end
 end

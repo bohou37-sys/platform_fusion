@@ -32,4 +32,3 @@ platform_fusion/**/*.log
 platform_fusion/**/*diagnostic*.mat
 platform_fusion/**/tmp/
 platform_fusion/**/temp/
-platform_fusion/tests/

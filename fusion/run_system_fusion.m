@@ -387,7 +387,8 @@ end
 empty_sys_track = struct(...
     'id', [], 'time', [], 'pos_ecef', [], 'vel_ecef', [], 'cov', [], ...
     'status', [], 'source', [], 'contributing_sources', [], ...
-    'sensor_attrs', [], 'target_id_true', []);
+    'sensor_attrs', [], 'sensor_batch_bindings', empty_sensor_batch_bindings(), ...
+    'target_id_true', []);
 
 % --- Step 6.3: [Phase D] 盲区航迹组装 + 盲推外推 (Dead Reckoning) ---
 % 输出抑制 (防重影, 与缓存保留解耦): 地面航迹 ID 若存在于 t2tf_db 中
@@ -459,6 +460,10 @@ for i = 1:n_plat
     clean_platform_tracks(i).status   = platform_tracks(i).status;
     clean_platform_tracks(i).source   = platform_tracks(i).source;
     clean_platform_tracks(i).sensor_attrs = platform_tracks(i).sensor_attrs;
+    if isfield(platform_tracks(i), 'sensor_batch_bindings')
+        clean_platform_tracks(i).sensor_batch_bindings = ...
+            platform_tracks(i).sensor_batch_bindings;
+    end
     % target_id_true 为仿真专用探针, 非仿真环境下可能缺失
     if isfield(platform_tracks(i), 'target_id_true')
         clean_platform_tracks(i).target_id_true = platform_tracks(i).target_id_true;
@@ -492,6 +497,12 @@ end
 % 地面航迹: 超时清理 (15s, 防止"遗书"报文到达前销毁账本)
 t2tf_db = cleanup_t2tf_db(t2tf_db, platform_tracks, current_time, T2TF_TIMEOUT);
 
+end
+
+function bindings = empty_sensor_batch_bindings()
+bindings = repmat(struct('sensor_id', 0, 'sensor_name', '', ...
+    'sensor_batch_id', 0, 'last_association_time', NaN, ...
+    'association_count', 0), 0, 1);
 end
 
 % =========================================================================

@@ -4,7 +4,8 @@ function [tracks, identity] = fusion_tracks_to_track_master( ...
 trackTemplate = struct('id', 0, 'time', 0, 'pos_ecef', zeros(1, 3), ...
     'vel_ecef', zeros(1, 3), 'cov', eye(6), 'status', 'tentative', ...
     'source', '', 'identifier', 0, 'type_code', 0, 'affiliation', -1, ...
-    'quality', 0, 'sensor_attrs', sensor_attrs_template());
+    'quality', 0, 'sensor_attrs', sensor_attrs_template(), ...
+    'sensor_batch_bindings', empty_sensor_batch_bindings());
 identityTemplate = struct('id', 0, 'affil', 0, 'type_code', 0, ...
     'label', 'unknown', 'model_name', 'unknown', 'conf', 0, ...
     'iff_code', -1);
@@ -41,6 +42,9 @@ for index = 1:numel(trackBank)
     tracks(index).affiliation = internal.sideValue;
     tracks(index).quality = internal.quality;
     tracks(index).sensor_attrs = public_sensor_attrs(internal);
+    % 对外发布当前有效的“传感器批号→本融合航迹”绑定。融合批号
+    % 由外层 tracks(index).id 表示，避免在每个子项重复保存。
+    tracks(index).sensor_batch_bindings = public_sensor_batch_bindings(internal);
 
     identity(index).id = internal.trackId;
     identity(index).affil = max(internal.sideValue, 0);
@@ -51,6 +55,58 @@ for index = 1:numel(trackBank)
     if numel(internal.sourceTrackId) >= 4 && internal.sourceTrackId(4) > 0
         identity(index).iff_code = max(internal.sideValue, 0);
     end
+end
+end
+
+function bindings = empty_sensor_batch_bindings()
+bindings = repmat(struct('sensor_id', 0, 'sensor_name', '', ...
+    'sensor_batch_id', 0, 'last_association_time', NaN, ...
+    'association_count', 0), 0, 1);
+end
+
+function bindings = public_sensor_batch_bindings(internal)
+bindings = empty_sensor_batch_bindings();
+if isfield(internal, 'recognitionSourceTrackId') && ...
+        ~isempty(internal.recognitionSourceTrackId) && ...
+        any(internal.recognitionSourceTrackId > 0)
+    batchIds = internal.recognitionSourceTrackId;
+    timeField = 'recognitionSourceTrackLastTime';
+    countField = 'recognitionSourceTrackBindCount';
+elseif isfield(internal, 'sourceTrackId') && ~isempty(internal.sourceTrackId)
+    % 兼容尚未升级的会话。
+    batchIds = internal.sourceTrackId;
+    timeField = 'sourceTrackLastTime';
+    countField = 'sourceTrackBindCount';
+else
+    return;
+end
+sensorNames = {'radar', 'eoir', 'esm', 'iff', 'tcas', 'adsb'};
+for sensorId = 1:min(numel(batchIds), numel(sensorNames))
+    sensorBatchId = batchIds(sensorId);
+    if ~isnumeric(sensorBatchId) || ~isscalar(sensorBatchId) || ...
+            ~isfinite(sensorBatchId) || sensorBatchId <= 0
+        continue;
+    end
+    binding = struct('sensor_id', sensorId, ...
+        'sensor_name', sensorNames{sensorId}, ...
+        'sensor_batch_id', double(sensorBatchId), ...
+        'last_association_time', indexed_value(internal, ...
+            timeField, sensorId, NaN), ...
+        'association_count', indexed_value(internal, ...
+            countField, sensorId, 0));
+    bindings(end + 1, 1) = binding; %#ok<AGROW>
+end
+end
+
+function value = indexed_value(data, fieldName, index, defaultValue)
+value = defaultValue;
+if ~isstruct(data) || ~isfield(data, fieldName) || ...
+        numel(data.(fieldName)) < index
+    return;
+end
+candidate = data.(fieldName)(index);
+if isnumeric(candidate) && isscalar(candidate) && isfinite(candidate)
+    value = double(candidate);
 end
 end
 

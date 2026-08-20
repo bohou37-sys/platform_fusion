@@ -1,8 +1,8 @@
-function [sensorData, recognitionConfig, threatConfig] = build_recognition_input_v2(track, sim_config, ownship_state)
+function [sensorData, recognitionConfig, threatConfig] = build_recognition_input_v2(track, preprocessed, sim_config, ownship_state)
 % build_recognition_input_v2
 % Convert a track-master system track into the 17-source v2 recognition input.
 
-    if nargin < 3
+    if nargin < 4
         ownship_state = [];
     end
 
@@ -17,12 +17,13 @@ function [sensorData, recognitionConfig, threatConfig] = build_recognition_input
         'FusionTrack'};
 
     batchId = get_recognition_batch_id(track);
-    timeValue = get_track_time(track, ownship_state);
+    timeValue = get_track_time(track, preprocessed, ownship_state);
 
     sensorTemplate = struct( ...
         'batch', batchId, ...
         'time', timeValue, ...
         'name', '', ...
+        'is_current', false, ...
         'track', [], ...
         'rcs', [], ...
         'type', [], ...
@@ -48,14 +49,14 @@ function [sensorData, recognitionConfig, threatConfig] = build_recognition_input
     sensorData = fill_adi_source(sensorData, attrs, track);
     sensorData = fill_tcas_source(sensorData, attrs);
     sensorData = fill_ground_source(sensorData, attrs, track);
+    sensorData = fill_preprocessed_sources(sensorData, preprocessed, track, sim_config);
     sensorData = fill_fusion_track_source(sensorData, track, ownship_state, timeValue);
 end
 
 function batchId = get_recognition_batch_id(track)
-    batchId = get_field_default(track, 'target_id_true', []);
-    if isempty(batchId)
-        batchId = get_field_default(track, 'id', []);
-    end
+    % 综合识别以融合航迹ID分批；target_id_true 仅供仿真评估，不能
+    % 用于在线识别或传感器属性匹配。
+    batchId = get_field_default(track, 'id', []);
 end
 
 function cfg = get_v2_cfg(sim_config)
@@ -143,6 +144,169 @@ function sensorData = fill_fusion_track_source(sensorData, track, ownship_state,
     sensorData(idx).rcs = get_track_rcs(track);
 end
 
+function sensorData = fill_preprocessed_sources(sensorData, preprocessed, track, sim_config)
+    measurements = collect_current_measurements(preprocessed);
+    if isempty(measurements)
+        return;
+    end
+
+    for mi = 1:numel(measurements)
+        meas = measurements(mi);
+        if isfield(meas, 'updated') && ~meas.updated
+            continue;
+        end
+        if ~isfield(meas, 'detections') || isempty(meas.detections)
+            continue;
+        end
+
+        detIdx = match_detection_to_track(meas, track, preprocessed, sim_config);
+        if isempty(detIdx)
+            continue;
+        end
+
+        det = meas.detections(detIdx);
+        attrs = get_field_default(det, 'attributes', struct());
+        sensorType = lower(char(string(get_field_default(meas, 'sensor_type', ''))));
+
+        switch sensorType
+            case 'radar'
+                sensorData = fill_radar_detection(sensorData, attrs);
+            case 'adsb'
+                sensorData = fill_adsb_detection(sensorData, attrs);
+            case 'eoir'
+                sensorData = fill_eoir_detection(sensorData, attrs);
+            case 'esm'
+                sensorData = fill_esm_detection(sensorData, attrs);
+            case {'iff', 'adi'}
+                sensorData = fill_adi_detection(sensorData, attrs);
+            case {'tcas', 't_cas'}
+                sensorData = fill_tcas_detection(sensorData, attrs);
+            case 'ground_radar'
+                sensorData = fill_ground_detection(sensorData, attrs, meas);
+        end
+    end
+end
+
+function measurements = collect_current_measurements(preprocessed)
+    measurements = [];
+    if ~isstruct(preprocessed)
+        return;
+    end
+
+    if isfield(preprocessed, 'meas') && ~isempty(preprocessed.meas)
+        measurements = append_measurements(measurements, preprocessed.meas);
+    end
+    if isempty(measurements) && isfield(preprocessed, 'onboard_meas') && ~isempty(preprocessed.onboard_meas)
+        measurements = append_measurements(measurements, preprocessed.onboard_meas);
+    end
+    if isempty(measurements) && isfield(preprocessed, 'ground_radar_meas') && ~isempty(preprocessed.ground_radar_meas)
+        measurements = append_measurements(measurements, preprocessed.ground_radar_meas);
+    end
+end
+
+function measurements = append_measurements(measurements, newMeasurements)
+    if isempty(newMeasurements)
+        return;
+    end
+    if isempty(measurements)
+        measurements = newMeasurements;
+    else
+        measurements = [measurements, newMeasurements]; %#ok<AGROW>
+    end
+end
+
+function detIdx = match_detection_to_track(meas, track, preprocessed, sim_config)
+    %#ok<INUSD>
+    detIdx = [];
+    detections = meas.detections;
+    if isempty(detections)
+        return;
+    end
+
+    binding = sensor_binding_for_measurement(track, meas);
+    if isempty(binding) || ~isfield(detections, 'local_track_id')
+        return;
+    end
+    localTrackId = [detections.local_track_id];
+    detIdx = find(localTrackId == binding.sensor_batch_id, 1);
+end
+
+function binding = sensor_binding_for_measurement(track, meas)
+binding = [];
+if ~isstruct(track) || ~isfield(track, 'sensor_batch_bindings') || ...
+        isempty(track.sensor_batch_bindings)
+    return;
+end
+sensorId = sensor_id_from_measurement(meas);
+if sensorId <= 0
+    return;
+end
+bindings = track.sensor_batch_bindings;
+if ~isstruct(bindings) || ~isfield(bindings, 'sensor_id') || ...
+        ~isfield(bindings, 'sensor_batch_id')
+    return;
+end
+index = find([bindings.sensor_id] == sensorId & ...
+    [bindings.sensor_batch_id] > 0, 1);
+if ~isempty(index)
+    binding = bindings(index);
+end
+end
+
+function sensorId = sensor_id_from_measurement(meas)
+sensorId = 0;
+sensorType = lower(char(string(get_field_default(meas, 'sensor_type', ''))));
+switch sensorType
+    case 'radar', sensorId = 1;
+    case 'eoir', sensorId = 2;
+    case 'esm', sensorId = 3;
+    case {'iff', 'adi'}, sensorId = 4;
+    case {'tcas', 't_cas'}, sensorId = 5;
+    case 'adsb', sensorId = 6;
+end
+end
+
+function sensorData = fill_radar_detection(sensorData, attrs)
+    idx = source_index(sensorData, 'Radar');
+    sensorData = copy_recognition_attributes(sensorData, idx, attrs);
+    sensorData(idx).is_current = true;
+end
+
+function sensorData = fill_adsb_detection(sensorData, attrs)
+    idx = source_index(sensorData, 'ADS-B');
+    sensorData = copy_recognition_attributes(sensorData, idx, attrs);
+    sensorData(idx).is_current = true;
+end
+
+function sensorData = fill_eoir_detection(sensorData, attrs)
+    idx = source_index(sensorData, 'EOIR');
+    sensorData = copy_recognition_attributes(sensorData, idx, attrs);
+    sensorData(idx).is_current = true;
+end
+
+function sensorData = fill_esm_detection(sensorData, attrs)
+    idx = source_index(sensorData, 'ESM');
+    sensorData = copy_recognition_attributes(sensorData, idx, attrs);
+    sensorData(idx).is_current = true;
+end
+
+function sensorData = fill_adi_detection(sensorData, attrs)
+    idx = source_index(sensorData, 'ADI');
+    sensorData = copy_recognition_attributes(sensorData, idx, attrs);
+    sensorData(idx).is_current = true;
+end
+
+function sensorData = fill_tcas_detection(sensorData, attrs)
+    idx = source_index(sensorData, 'T_CAS');
+    sensorData = copy_recognition_attributes(sensorData, idx, attrs);
+    sensorData(idx).is_current = true;
+end
+
+function sensorData = fill_ground_detection(sensorData, attrs, meas)
+    idx = ground_source_index(sensorData, meas);
+    sensorData = copy_recognition_attributes(sensorData, idx, attrs);
+end
+
 function sensorData = copy_recognition_attributes(sensorData, idx, attrs)
     fields = {'rcs', 'type', 'friendfoe', 'military', 'interClass'};
     for fi = 1:numel(fields)
@@ -151,6 +315,15 @@ function sensorData = copy_recognition_attributes(sensorData, idx, attrs)
             sensorData(idx).(fieldName) = attrs.(fieldName);
         end
     end
+end
+
+function idx = ground_source_index(sensorData, meas)
+    sensorId = get_field_default(meas, 'sensor_id', 1);
+    if isempty(sensorId) || ~isnumeric(sensorId)
+        sensorId = 1;
+    end
+    sensorId = max(1, min(10, round(sensorId)));
+    idx = source_index(sensorData, sprintf('ground%d', sensorId));
 end
 
 function fusionTrack = make_fusion_track(track, ownship_state, timeValue)
@@ -202,10 +375,13 @@ function rcs = get_track_rcs(track)
     end
 end
 
-function timeValue = get_track_time(track, ownship_state)
+function timeValue = get_track_time(track, preprocessed, ownship_state)
     timeValue = get_field_default(track, 'time', []);
     if isempty(timeValue) && isstruct(ownship_state)
         timeValue = get_field_default(ownship_state, 'time', []);
+    end
+    if isempty(timeValue) && isstruct(preprocessed)
+        timeValue = get_field_default(preprocessed, 'time', []);
     end
     if isempty(timeValue)
         timeValue = 0;

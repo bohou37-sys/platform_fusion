@@ -16,9 +16,6 @@ function identity = run_identification(system_tracks, preprocessed, sim_config)
         recognitionHistoryData = initHistory(cfg.MaxBatch, cfg.MaxHistory);
     end
 
-    recognitionHistoryData = update_history_from_measurements( ...
-        recognitionHistoryData, preprocessed);
-
     n = numel(system_tracks);
     if n == 0
         identity = [];
@@ -29,12 +26,9 @@ function identity = run_identification(system_tracks, preprocessed, sim_config)
 
     for i = 1:n
         identity(i).id = get_recognition_batch_id(system_tracks(i), i);
-        if identity(i).id == 1
-            aa = 1;
-        end
 
         [sensorData, recognitionConfig] = build_recognition_input_v2( ...
-            system_tracks(i), sim_config);
+            system_tracks(i), preprocessed, sim_config);
         completedSensorData = completeSensorDataWithHistory(recognitionHistoryData, sensorData);
 
         try
@@ -65,148 +59,26 @@ function identity = run_identification(system_tracks, preprocessed, sim_config)
         identity(i).source = source_name(completedSensorData);
         identity(i) = copy_published_attributes(system_tracks(i), identity(i));
 
-        recognitionHistoryData = update_fusion_track_history(recognitionHistoryData, sensorData);
+        recognitionHistoryData = update_history_from_fusion_target( ...
+            recognitionHistoryData, sensorData);
     end
 end
 
 function batchId = get_recognition_batch_id(track, fallbackId)
-    batchId = get_field_default(track, 'target_id_true', []);
-    if isempty(batchId)
-        batchId = get_field_default(track, 'id', fallbackId);
-    end
+    % 在线识别以融合航迹ID作为批号；仿真真值不得参与属性匹配。
+    batchId = get_field_default(track, 'id', fallbackId);
 end
 
-function historyData = update_fusion_track_history(historyData, sensorData)
+function historyData = update_history_from_fusion_target(historyData, sensorData)
     if isempty(sensorData) || ~isfield(sensorData, 'name')
         return;
     end
-
-    idx = find(strcmp({sensorData.name}, 'FusionTrack'), 1);
-    if isempty(idx)
-        return;
+    isCurrent = false(1, numel(sensorData));
+    if isfield(sensorData, 'is_current')
+        isCurrent = reshape([sensorData.is_current], 1, []);
     end
-
-    historyData = updateHistory(historyData, sensorData(idx));
-end
-
-function historyData = update_history_from_measurements(historyData, preprocessed)
-    measurements = collect_current_measurements_for_history(preprocessed);
-    if isempty(measurements)
-        return;
-    end
-
-    for i = 1:numel(measurements)
-        meas = measurements(i);
-        if isfield(meas, 'updated') && ~meas.updated
-            continue;
-        end
-        if ~isfield(meas, 'detections') || isempty(meas.detections)
-            continue;
-        end
-        if ~isfield(meas.detections, 'target_id_true')
-            error('run_identification:MissingDetectionTargetIdTrue', ...
-                'sensor detections do not contain target_id_true for recognition history update.');
-        end
-
-        for j = 1:numel(meas.detections)
-            report = sensor_report_from_detection(meas, meas.detections(j), preprocessed);
-            historyData = updateHistory(historyData, report);
-        end
-    end
-end
-
-function measurements = collect_current_measurements_for_history(preprocessed)
-    measurements = [];
-    if ~isstruct(preprocessed)
-        return;
-    end
-
-    if isfield(preprocessed, 'meas') && ~isempty(preprocessed.meas)
-        measurements = append_measurements_for_history(measurements, preprocessed.meas);
-    end
-    if isempty(measurements) && isfield(preprocessed, 'onboard_meas') && ~isempty(preprocessed.onboard_meas)
-        measurements = append_measurements_for_history(measurements, preprocessed.onboard_meas);
-    end
-    if isempty(measurements) && isfield(preprocessed, 'ground_radar_meas') && ~isempty(preprocessed.ground_radar_meas)
-        measurements = append_measurements_for_history(measurements, preprocessed.ground_radar_meas);
-    end
-end
-
-function measurements = append_measurements_for_history(measurements, newMeasurements)
-    if isempty(newMeasurements)
-        return;
-    end
-    if isempty(measurements)
-        measurements = newMeasurements;
-    else
-        measurements = [measurements, newMeasurements]; %#ok<AGROW>
-    end
-end
-
-function report = sensor_report_from_detection(meas, detection, preprocessed)
-    batchId = get_field_default(detection, 'target_id_true', []);
-    if isempty(batchId) || batchId <= 0
-        report = [];
-        return;
-    end
-
-    report = empty_sensor_report(batchId, get_measurement_time(meas, preprocessed), ...
-        source_name_from_measurement(meas));
-
-    attrs = get_field_default(detection, 'attributes', struct());
-    fields = {'rcs', 'type', 'friendfoe', 'military', 'interClass'};
-    for k = 1:numel(fields)
-        fieldName = fields{k};
-        if isstruct(attrs) && isfield(attrs, fieldName) && ~isempty(attrs.(fieldName))
-            report.(fieldName) = attrs.(fieldName);
-        end
-    end
-end
-
-function report = empty_sensor_report(batchId, timeValue, sourceName)
-    report = struct( ...
-        'batch', batchId, ...
-        'time', timeValue, ...
-        'name', sourceName, ...
-        'track', [], ...
-        'rcs', [], ...
-        'type', [], ...
-        'friendfoe', [], ...
-        'military', [], ...
-        'interClass', []);
-end
-
-function timeValue = get_measurement_time(meas, preprocessed)
-    timeValue = get_field_default(meas, 'time', []);
-    if isempty(timeValue)
-        timeValue = get_field_default(preprocessed, 'time', 0);
-    end
-end
-
-function sourceName = source_name_from_measurement(meas)
-    sensorType = lower(char(string(get_field_default(meas, 'sensor_type', ''))));
-    switch sensorType
-        case 'radar'
-            sourceName = 'Radar';
-        case 'adsb'
-            sourceName = 'ADS-B';
-        case 'eoir'
-            sourceName = 'EOIR';
-        case 'esm'
-            sourceName = 'ESM';
-        case {'iff', 'adi'}
-            sourceName = 'ADI';
-        case {'tcas', 't_cas'}
-            sourceName = 'T_CAS';
-        case 'ground_radar'
-            sensorId = get_field_default(meas, 'sensor_id', 1);
-            if isempty(sensorId) || ~isnumeric(sensorId)
-                sensorId = 1;
-            end
-            sourceName = sprintf('ground%d', max(1, min(10, round(sensorId))));
-        otherwise
-            sourceName = char(string(get_field_default(meas, 'sensor_type', 'Unknown')));
-    end
+    isFusionTrack = strcmp({sensorData.name}, 'FusionTrack');
+    historyData = updateHistory(historyData, sensorData(isCurrent | isFusionTrack));
 end
 
 function identity = empty_identity()
