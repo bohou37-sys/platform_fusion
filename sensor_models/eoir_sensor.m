@@ -18,6 +18,7 @@ function sensor_meas = eoir_sensor(ground_truth, ownship_state, eoir_params, t, 
 %     .detections(d).meas_value = [az, el] (rad)
 
     sensor_meas.sensor_id    = 2;
+    sensor_meas.source_uid   = 'onboard_eoir_2';
     sensor_meas.sensor_type  = 'eoir';
     sensor_meas.time         = t;
     sensor_meas.n_detections = 0;

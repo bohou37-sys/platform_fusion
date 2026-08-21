@@ -13,6 +13,7 @@ function sensor_meas = ground_radar_sensor(ground_truth, radar_site, t, k)
 
     radar_params = radar_site.params;
     sensor_meas.sensor_id    = radar_site.id;
+    sensor_meas.source_uid   = sprintf('ground_radar_%d', radar_site.id);
     sensor_meas.sensor_type  = 'ground_radar';
     sensor_meas.time         = t;
     sensor_meas.n_detections = 0;

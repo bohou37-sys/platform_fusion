@@ -20,6 +20,7 @@ function sensor_meas = iff_sensor(ground_truth, ownship_state, iff_params, t, k)
 %     .detections(d).attributes = struct (.target_state, .altitude_reported)
 
     sensor_meas.sensor_id    = 4;
+    sensor_meas.source_uid   = 'onboard_iff_4';
     sensor_meas.sensor_type  = 'iff';
     sensor_meas.time         = t;
     sensor_meas.n_detections = 0;

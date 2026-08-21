@@ -63,8 +63,6 @@ function simulation_gui()
     app.playback_speed_vals = [1, 2, 5, 10, 20, 50];
     app.playback_skip_vals  = [1, 5, 10, 50, 100];
 
-    % 传感器覆盖范围显示句柄 (仅2D)
-    app.sensor_range_handles_2d = struct();
     app.h_sensor_table = [];
     app.h_eval_fig = [];
     app.h_progress = [];
@@ -72,9 +70,6 @@ function simulation_gui()
     app.h_progress_dialog = [];
     app.h_step_log = [];
     app.h_memory_profile = [];
-    app.h_show_ownship_track = [];
-    app.h_show_enemy_tracks = [];
-    app.h_show_friendly_tracks = [];
     app.h_show_platform_tracks = [];
     app.h_show_fused_tracks = [];
     app.h_live_display = [];
@@ -82,6 +77,11 @@ function simulation_gui()
     app.h_live_history_steps = [];
     app.h_live_labels = [];
     app.h_show_radar_meas = [];
+    app.h_show_esm_meas = [];
+    app.h_radar_history_steps = [];
+    app.h_esm_history_steps = [];
+    app.h_platform_history_steps = [];
+    app.h_system_history_steps = [];
     app.live_view = [];
     app.live_metrics = live_metrics_init();
 
@@ -136,7 +136,7 @@ function simulation_gui()
 
     % 运行页独立承载执行、回放和统计，避免被目标编辑区挤压。
     left_runtime_grid = uigridlayout(runtime_tab, [6, 1]);
-    left_runtime_grid.RowHeight = {134, 64, 128, 84, '1x', 46};
+    left_runtime_grid.RowHeight = {134, 64, 148, 84, '1x', 46};
     left_runtime_grid.ColumnWidth = {'1x'};
     left_runtime_grid.RowSpacing = 8;
     left_runtime_grid.Padding = [8 8 8 8];
@@ -440,53 +440,78 @@ function simulation_gui()
         'Value', 3, 'Enable', 'off');
     app.h_pb_slider = uislider(pb_grid, 'Limits', [1 100], 'Value', 1, 'Enable', 'off', 'ValueChangedFcn', @cb_playback_slider);
 
-    % ----- 图层与传感器覆盖显示控制 -----
-    sensor_panel = uipanel(left_runtime_grid, 'Title', '图层与传感器显示', 'FontSize', 9, 'Scrollable', 'on');
+    % ----- 实时点迹图层控制 -----
+    sensor_panel = uipanel(left_runtime_grid, 'Title', '点迹图层显示', 'FontSize', 9);
     sensor_panel.Layout.Row = 3;
     sensor_grid = uigridlayout(sensor_panel, [4, 3]);
-    sensor_grid.RowHeight = {22, 22, 22, 22};
-    sensor_grid.ColumnWidth = {'1x', '1x', '1x'};
+    sensor_grid.RowHeight = {26, 26, 26, 26};
+    sensor_grid.ColumnWidth = {'1x', 54, 68};
     sensor_grid.Padding = [6 6 8 6];
     sensor_grid.ColumnSpacing = 8;
 
-    app.h_show_radar_range = uicheckbox(sensor_grid, 'Text', '雷达', 'Value', false, 'ValueChangedFcn', @cb_toggle_sensor_range);
-    app.h_show_eoir_range = uicheckbox(sensor_grid, 'Text', '光电', 'Value', false, 'ValueChangedFcn', @cb_toggle_sensor_range);
-    app.h_show_esm_range = uicheckbox(sensor_grid, 'Text', 'ESM', 'Value', false, 'ValueChangedFcn', @cb_toggle_sensor_range);
-    app.h_show_iff_range = uicheckbox(sensor_grid, 'Text', 'ADI', 'Value', false, 'ValueChangedFcn', @cb_toggle_sensor_range);
-    app.h_show_adsb_range = uicheckbox(sensor_grid, 'Text', 'ADS-B', 'Value', false, 'ValueChangedFcn', @cb_toggle_sensor_range);
-    app.h_show_tcas_range = uicheckbox(sensor_grid, 'Text', 'TCAS', 'Value', false, 'ValueChangedFcn', @cb_toggle_sensor_range);
-    app.h_show_ownship_track = uicheckbox(sensor_grid, 'Text', '本机', 'Value', true, ...
+    app.h_show_radar_meas = uicheckbox(sensor_grid, 'Text', '雷达监测点迹', 'Value', true, ...
         'ValueChangedFcn', @cb_toggle_track_visibility, ...
-        'Tooltip', '显示或隐藏蓝色本机真值航迹');
-    app.h_show_ownship_track.Layout.Row = 3;
-    app.h_show_ownship_track.Layout.Column = 1;
-    app.h_show_enemy_tracks = uicheckbox(sensor_grid, 'Text', '敌方目标', 'Value', true, ...
+        'Tooltip', '显示或隐藏最近N步内的雷达距离/方位/俯仰量测点。');
+    app.h_show_radar_meas.Layout.Row = 1;
+    app.h_show_radar_meas.Layout.Column = 1;
+    radar_tail_label = uilabel(sensor_grid, 'Text', '最近N步:', 'HorizontalAlignment', 'right');
+    radar_tail_label.Layout.Row = 1;
+    radar_tail_label.Layout.Column = 2;
+    app.h_radar_history_steps = uieditfield(sensor_grid, 'numeric', 'Value', 300, ...
+        'Limits', [1, 1e6], 'RoundFractionalValues', 'on', ...
+        'ValueChangedFcn', @cb_live_display_options_changed, ...
+        'Tooltip', '雷达量测点迹最多保留的最近仿真步数。');
+    app.h_radar_history_steps.Layout.Row = 1;
+    app.h_radar_history_steps.Layout.Column = 3;
+    app.h_show_esm_meas = uicheckbox(sensor_grid, 'Text', 'ESM检测点迹', 'Value', true, ...
         'ValueChangedFcn', @cb_toggle_track_visibility, ...
-        'Tooltip', '显示或隐藏红色敌方真值航迹');
-    app.h_show_enemy_tracks.Layout.Row = 3;
-    app.h_show_enemy_tracks.Layout.Column = 2;
-    app.h_show_friendly_tracks = uicheckbox(sensor_grid, 'Text', '我方目标', 'Value', true, ...
-        'ValueChangedFcn', @cb_toggle_track_visibility, ...
-        'Tooltip', '显示或隐藏绿色我方真值航迹');
-    app.h_show_friendly_tracks.Layout.Row = 3;
-    app.h_show_friendly_tracks.Layout.Column = 3;
+        'Tooltip', '显示或隐藏最近N步内的ESM方位投影点；ESM不提供距离，投影不代表真实位置。');
+    app.h_show_esm_meas.Layout.Row = 2;
+    app.h_show_esm_meas.Layout.Column = 1;
+    esm_tail_label = uilabel(sensor_grid, 'Text', '最近N步:', 'HorizontalAlignment', 'right');
+    esm_tail_label.Layout.Row = 2;
+    esm_tail_label.Layout.Column = 2;
+    app.h_esm_history_steps = uieditfield(sensor_grid, 'numeric', 'Value', 300, ...
+        'Limits', [1, 1e6], 'RoundFractionalValues', 'on', ...
+        'ValueChangedFcn', @cb_live_display_options_changed, ...
+        'Tooltip', 'ESM方位检测点迹最多保留的最近仿真步数。');
+    app.h_esm_history_steps.Layout.Row = 2;
+    app.h_esm_history_steps.Layout.Column = 3;
     app.h_show_platform_tracks = uicheckbox(sensor_grid, 'Text', '平台融合', 'Value', true, ...
         'ValueChangedFcn', @cb_toggle_track_visibility, ...
-        'Tooltip', '显示或隐藏橙色点划线的平台级融合航迹');
-    app.h_show_platform_tracks.Layout.Row = 4;
+        'Tooltip', '显示或隐藏最近N步内的平台融合点迹。');
+    app.h_show_platform_tracks.Layout.Row = 3;
     app.h_show_platform_tracks.Layout.Column = 1;
+    platform_tail_label = uilabel(sensor_grid, 'Text', '最近N步:', 'HorizontalAlignment', 'right');
+    platform_tail_label.Layout.Row = 3;
+    platform_tail_label.Layout.Column = 2;
+    app.h_platform_history_steps = uieditfield(sensor_grid, 'numeric', 'Value', 300, ...
+        'Limits', [1, 1e6], 'RoundFractionalValues', 'on', ...
+        'ValueChangedFcn', @cb_live_display_options_changed, ...
+        'Tooltip', '平台融合点迹最多保留的最近仿真步数。');
+    app.h_platform_history_steps.Layout.Row = 3;
+    app.h_platform_history_steps.Layout.Column = 3;
     app.h_show_fused_tracks = uicheckbox(sensor_grid, 'Text', '体系融合', 'Value', true, ...
         'ValueChangedFcn', @cb_toggle_track_visibility, ...
-        'Tooltip', '显示或隐藏紫色虚线的体系级融合航迹');
+        'Tooltip', '显示或隐藏最近N步内的体系融合点迹。');
     app.h_show_fused_tracks.Layout.Row = 4;
-    app.h_show_fused_tracks.Layout.Column = [2 3];
+    app.h_show_fused_tracks.Layout.Column = 1;
+    system_tail_label = uilabel(sensor_grid, 'Text', '最近N步:', 'HorizontalAlignment', 'right');
+    system_tail_label.Layout.Row = 4;
+    system_tail_label.Layout.Column = 2;
+    app.h_system_history_steps = uieditfield(sensor_grid, 'numeric', 'Value', 300, ...
+        'Limits', [1, 1e6], 'RoundFractionalValues', 'on', ...
+        'ValueChangedFcn', @cb_live_display_options_changed, ...
+        'Tooltip', '体系融合点迹最多保留的最近仿真步数。');
+    app.h_system_history_steps.Layout.Row = 4;
+    app.h_system_history_steps.Layout.Column = 3;
 
     % ----- 实时态势显示控制 -----
     live_panel = uipanel(left_runtime_grid, 'Title', '实时态势显示', 'FontSize', 9);
     live_panel.Layout.Row = 4;
     live_grid = uigridlayout(live_panel, [2, 4]);
     live_grid.RowHeight = {24, 24};
-    live_grid.ColumnWidth = {82, 72, 82, '1x'};
+    live_grid.ColumnWidth = {82, 92, 72, '1x'};
     live_grid.Padding = [6 6 8 6];
     live_grid.ColumnSpacing = 6;
 
@@ -494,27 +519,27 @@ function simulation_gui()
         'ValueChangedFcn', @cb_live_display_options_changed, ...
         'Tooltip', '融合链仍按每个仿真步执行；此开关只控制运行中的轻量绘制。');
     app.h_live_display.Layout.Row = 1; app.h_live_display.Layout.Column = 1;
-    app.h_show_radar_meas = uicheckbox(live_grid, 'Text', '雷达量测', 'Value', true, ...
-        'ValueChangedFcn', @cb_live_display_options_changed, ...
-        'Tooltip', '显示当前雷达量测点及其原始距离、方位、俯仰角。');
-    app.h_show_radar_meas.Layout.Row = 1; app.h_show_radar_meas.Layout.Column = 2;
     app.h_live_labels = uicheckbox(live_grid, 'Text', '当前点标签', 'Value', true, ...
         'ValueChangedFcn', @cb_live_display_options_changed, ...
         'Tooltip', '仅标注当前量测和当前融合航迹，避免为全部历史点创建大量文字对象。');
-    app.h_live_labels.Layout.Row = 1; app.h_live_labels.Layout.Column = [3 4];
+    app.h_live_labels.Layout.Row = 1; app.h_live_labels.Layout.Column = 2;
 
-    uilabel(live_grid, 'Text', '刷新频率:', 'HorizontalAlignment', 'right');
+    refresh_label = uilabel(live_grid, 'Text', '刷新频率:', 'HorizontalAlignment', 'right');
+    refresh_label.Layout.Row = 1; refresh_label.Layout.Column = 3;
     app.h_live_refresh_hz = uidropdown(live_grid, ...
         'Items', {'5 Hz', '10 Hz', '20 Hz', '每步 (50 Hz)'}, ...
         'ItemsData', [5, 10, 20, 50], 'Value', 10, ...
         'ValueChangedFcn', @cb_live_display_options_changed, ...
         'Tooltip', '界面刷新频率；每步刷新适合短场景调试，长场景建议使用 5~20 Hz。');
-    uilabel(live_grid, 'Text', '尾迹步数:', 'HorizontalAlignment', 'right');
+    app.h_live_refresh_hz.Layout.Row = 1; app.h_live_refresh_hz.Layout.Column = 4;
+    tail_label = uilabel(live_grid, 'Text', '尾迹步数:', 'HorizontalAlignment', 'right');
+    tail_label.Layout.Row = 2; tail_label.Layout.Column = 3;
     app.h_live_history_steps = uidropdown(live_grid, ...
         'Items', {'20 步', '100 步', '300 步', '500 步', '1000 步', '全部'}, ...
         'ItemsData', [20, 100, 300, 500, 1000, 0], 'Value', 300, ...
         'ValueChangedFcn', @cb_live_display_options_changed, ...
         'Tooltip', '当前最多绘制的仿真步数；“全部”会绘制完整历史，长场景下旋转和图层切换会明显变慢。');
+    app.h_live_history_steps.Layout.Row = 2; app.h_live_history_steps.Layout.Column = 4;
 
     % ----- 传感器统计 -----
     sensor_stat_panel = uipanel(left_runtime_grid, 'Title', '传感器统计', 'FontSize', 9, 'Scrollable', 'on');
@@ -1076,6 +1101,7 @@ function simulation_gui()
             app.anim_data.display_max_points = live_config.max_points_per_track;
             app.live_view = init_live_situation_view(app.anim_data, live_config.max_labels);
             app.live_metrics = live_metrics_init(live_config);
+            refresh_live_layer_legends(app);
             setappdata(fig, 'track_anim_data', app.anim_data);
             set(fig, 'UserData', app);
             draw_anim_frame(app.anim_data, 1);
@@ -1209,6 +1235,12 @@ function simulation_gui()
                 if step_log_enabled(app)
                     fprintf('[仿真步骤] %s\n', progress_text);
                 end
+                % 每步提取四类点迹的轻量坐标缓存。绘制可按较低频率进行，
+                % 但“最近N步”始终以仿真步为单位，不受界面刷新率影响。
+                app = capture_live_point_history(app, sim_config, ownship_state, ...
+                    all_sensor_meas, live_platform_tracks, live_system_tracks, ...
+                    live_identity, k);
+                set(fig, 'UserData', app);
                 live_frame_drawn = false;
                 if live_display_due(app, k, n_steps, sim_config.dt)
                     [app, live_frame_drawn] = update_live_situation_view(app, ...
@@ -1306,6 +1338,7 @@ function simulation_gui()
 
             % 初始化融合航迹显示
             app.anim_data = init_fused_tracks_visuals(app.anim_data, app.results, sim_config);
+            refresh_live_layer_legends(app);
             % 图层回调使用专用appdata读取动画句柄，避免回放或其他回调覆盖
             % figure.UserData 后使显隐控制失效。
             setappdata(fig, 'track_anim_data', app.anim_data);
@@ -1384,6 +1417,14 @@ function simulation_gui()
             config.refresh_hz = get(app_data.h_live_refresh_hz, 'Value');
         end
         config.history_steps = live_history_steps(app_data);
+        config.radar_history_steps = live_layer_history_steps(app_data, ...
+            'h_radar_history_steps');
+        config.esm_history_steps = live_layer_history_steps(app_data, ...
+            'h_esm_history_steps');
+        config.platform_history_steps = live_layer_history_steps(app_data, ...
+            'h_platform_history_steps');
+        config.system_history_steps = live_layer_history_steps(app_data, ...
+            'h_system_history_steps');
         config.max_points_per_track = 500;
         if isinf(config.history_steps)
             config.max_points_per_track = Inf;
@@ -1401,6 +1442,19 @@ function simulation_gui()
         if steps == 0
             steps = Inf;
             return;
+        end
+        steps = max(1, round(steps));
+    end
+
+    function steps = live_layer_history_steps(app_data, field_name)
+        % 每个点迹图层独立使用最近N个仿真步；非法输入退回300步。
+        steps = 300;
+        if isfield(app_data, field_name) && ~isempty(app_data.(field_name)) && ...
+                isvalid(app_data.(field_name))
+            steps = get(app_data.(field_name), 'Value');
+        end
+        if ~isscalar(steps) || ~isfinite(steps)
+            steps = 300;
         end
         steps = max(1, round(steps));
     end
@@ -1444,32 +1498,41 @@ function simulation_gui()
         ax3d = anim_data.ax3d;
         ax2d = anim_data.ax2d;
         radar_color = [0.10, 0.65, 0.92];
+        esm_color = [0.10, 0.65, 0.25];
         platform_color = [0.95, 0.45, 0.05];
         system_color = [0.70, 0.00, 0.80];
         live_view.h_radar3d = plot3(ax3d, NaN, NaN, NaN, 'o', ...
             'MarkerSize', 5, 'MarkerFaceColor', radar_color, ...
             'MarkerEdgeColor', [1 1 1], 'LineStyle', 'none', ...
-            'HandleVisibility', 'off');
+            'DisplayName', '雷达监测点迹');
         live_view.h_radar2d = plot(ax2d, NaN, NaN, 'o', ...
             'MarkerSize', 5, 'MarkerFaceColor', radar_color, ...
             'MarkerEdgeColor', [1 1 1], 'LineStyle', 'none', ...
-            'HandleVisibility', 'off');
+            'DisplayName', '雷达监测点迹');
+        live_view.h_esm3d = plot3(ax3d, NaN, NaN, NaN, '^', ...
+            'MarkerSize', 6, 'MarkerFaceColor', esm_color, ...
+            'MarkerEdgeColor', [1 1 1], 'LineStyle', 'none', ...
+            'DisplayName', 'ESM方位检测点');
+        live_view.h_esm2d = plot(ax2d, NaN, NaN, '^', ...
+            'MarkerSize', 6, 'MarkerFaceColor', esm_color, ...
+            'MarkerEdgeColor', [1 1 1], 'LineStyle', 'none', ...
+            'DisplayName', 'ESM方位检测点');
         live_view.h_platform3d = plot3(ax3d, NaN, NaN, NaN, 'd', ...
             'MarkerSize', 7, 'MarkerFaceColor', platform_color, ...
             'MarkerEdgeColor', 'w', 'LineStyle', 'none', ...
-            'HandleVisibility', 'off');
+            'DisplayName', '平台融合点迹');
         live_view.h_platform2d = plot(ax2d, NaN, NaN, 'd', ...
             'MarkerSize', 6, 'MarkerFaceColor', platform_color, ...
             'MarkerEdgeColor', 'w', 'LineStyle', 'none', ...
-            'HandleVisibility', 'off');
+            'DisplayName', '平台融合点迹');
         live_view.h_system3d = plot3(ax3d, NaN, NaN, NaN, 's', ...
             'MarkerSize', 8, 'MarkerFaceColor', system_color, ...
             'MarkerEdgeColor', 'w', 'LineStyle', 'none', ...
-            'HandleVisibility', 'off');
+            'DisplayName', '体系融合点迹');
         live_view.h_system2d = plot(ax2d, NaN, NaN, 's', ...
             'MarkerSize', 7, 'MarkerFaceColor', system_color, ...
             'MarkerEdgeColor', 'w', 'LineStyle', 'none', ...
-            'HandleVisibility', 'off');
+            'DisplayName', '体系融合点迹');
         live_view.h_label3d = gobjects(max_labels, 1);
         live_view.h_label2d = gobjects(max_labels, 1);
         for label_index = 1:max_labels
@@ -1483,6 +1546,113 @@ function simulation_gui()
                 'HandleVisibility', 'off', 'HitTest', 'off');
         end
         live_view.max_labels = max_labels;
+        live_view.label_layers = repmat({''}, max_labels, 1);
+        live_view.history = init_live_point_history();
+    end
+
+    function history = init_live_point_history()
+        % 仅缓存各层点坐标，不缓存历史标签，避免长仿真中大量文本对象和字符串占用内存。
+        empty_layer = struct('steps', zeros(1, 0), 'enu3d', {{}}, 'enu2d', {{}});
+        history = struct('radar', empty_layer, 'esm', empty_layer, ...
+            'platform', empty_layer, 'system', empty_layer);
+    end
+
+    function refresh_live_layer_legends(app_data)
+        % 图例只解释四类数据点迹；中性真值背景和本机起点不进入图例。
+        if isempty(app_data.anim_data) || isempty(app_data.live_view)
+            return;
+        end
+        axes_list = {app_data.anim_data.ax3d, app_data.anim_data.ax2d};
+        for axis_index = 1:numel(axes_list)
+            ax = axes_list{axis_index};
+            if ~isgraphics(ax)
+                continue;
+            end
+            try
+                lg = legend(ax, 'show', 'Location', 'northeast', 'FontSize', 8);
+                if ~isempty(lg) && isvalid(lg) && isprop(lg, 'AutoUpdate')
+                    lg.AutoUpdate = 'off';
+                end
+            catch
+            end
+        end
+    end
+
+    function app_data = capture_live_point_history(app_data, sim_config, ownship_state, ...
+            all_sensor_meas, platform_tracks, system_tracks, identity, frame_index)
+        % 按每个仿真步缓存四类点迹坐标；历史标签不缓存，只显示当前帧标签。
+        if isempty(app_data.anim_data) || isempty(app_data.live_view)
+            return;
+        end
+        live_view = app_data.live_view;
+        if ~isfield(live_view, 'history') || isempty(live_view.history)
+            live_view.history = init_live_point_history();
+        end
+        [radar_enu, radar_enu2d] = live_radar_measurements( ...
+            all_sensor_meas, ownship_state, sim_config, app_data.anim_data, frame_index, false);
+        [esm_enu, esm_enu2d] = live_esm_measurements( ...
+            all_sensor_meas, ownship_state, sim_config, app_data.anim_data, frame_index, false);
+        platform_tracks = published_fusion_tracks(platform_tracks);
+        system_tracks = published_fusion_tracks(system_tracks);
+        [platform_enu, platform_enu2d] = live_track_points( ...
+            platform_tracks, identity, 'P', 'platform', ownship_state, sim_config, ...
+            app_data.anim_data, frame_index, false);
+        [system_enu, system_enu2d] = live_track_points( ...
+            system_tracks, identity, 'S', 'system', ownship_state, sim_config, ...
+            app_data.anim_data, frame_index, false);
+
+        live_view.history.radar = append_live_history_layer( ...
+            live_view.history.radar, frame_index, radar_enu, radar_enu2d);
+        live_view.history.esm = append_live_history_layer( ...
+            live_view.history.esm, frame_index, esm_enu, esm_enu2d);
+        live_view.history.platform = append_live_history_layer( ...
+            live_view.history.platform, frame_index, platform_enu, platform_enu2d);
+        live_view.history.system = append_live_history_layer( ...
+            live_view.history.system, frame_index, system_enu, system_enu2d);
+
+        config = live_display_config(app_data, sim_config.dt);
+        max_steps = max([config.radar_history_steps, config.esm_history_steps, ...
+            config.platform_history_steps, config.system_history_steps]);
+        live_view.history = prune_live_point_history(live_view.history, frame_index, max_steps);
+        app_data.live_view = live_view;
+    end
+
+    function layer = append_live_history_layer(layer, frame_index, enu3d, enu2d)
+        % 没有量测的步骤无需占用cell；查询时仍按真实frame编号截取窗口。
+        if isempty(enu3d)
+            return;
+        end
+        layer.steps(end + 1) = frame_index;
+        layer.enu3d{end + 1} = enu3d;
+        layer.enu2d{end + 1} = enu2d;
+    end
+
+    function history = prune_live_point_history(history, frame_index, max_steps)
+        layer_names = fieldnames(history);
+        first_step = max(1, frame_index - max_steps + 1);
+        for layer_index = 1:numel(layer_names)
+            name = layer_names{layer_index};
+            layer = history.(name);
+            keep = layer.steps >= first_step;
+            layer.steps = layer.steps(keep);
+            layer.enu3d = layer.enu3d(keep);
+            layer.enu2d = layer.enu2d(keep);
+            history.(name) = layer;
+        end
+    end
+
+    function [enu3d, enu2d] = live_history_window(layer, frame_index, history_steps)
+        enu3d = zeros(3, 0);
+        enu2d = zeros(3, 0);
+        if isempty(layer) || ~isfield(layer, 'steps') || isempty(layer.steps)
+            return;
+        end
+        first_step = max(1, frame_index - history_steps + 1);
+        keep = layer.steps >= first_step & layer.steps <= frame_index;
+        if any(keep)
+            enu3d = [layer.enu3d{keep}];
+            enu2d = [layer.enu2d{keep}];
+        end
     end
 
     function [app_data, rendered] = update_live_situation_view(app_data, ...
@@ -1502,21 +1672,36 @@ function simulation_gui()
 
         render_timer = tic;
         live_view = app_data.live_view;
-        [radar_enu, radar_enu2d, radar_labels] = live_radar_measurements( ...
+        [~, ~, radar_labels] = live_radar_measurements( ...
+            all_sensor_meas, ownship_state, sim_config, app_data.anim_data, frame_index);
+        [~, ~, esm_labels] = live_esm_measurements( ...
             all_sensor_meas, ownship_state, sim_config, app_data.anim_data, frame_index);
         platform_tracks = published_fusion_tracks(platform_tracks);
         system_tracks = published_fusion_tracks(system_tracks);
-        [platform_enu, platform_enu2d, platform_labels] = live_track_points( ...
-            platform_tracks, identity, 'P', ownship_state, sim_config, ...
+        [~, ~, platform_labels] = live_track_points( ...
+            platform_tracks, identity, 'P', 'platform', ownship_state, sim_config, ...
             app_data.anim_data, frame_index);
-        [system_enu, system_enu2d, system_labels] = live_track_points( ...
-            system_tracks, identity, 'S', ownship_state, sim_config, ...
+        [~, ~, system_labels] = live_track_points( ...
+            system_tracks, identity, 'S', 'system', ownship_state, sim_config, ...
             app_data.anim_data, frame_index);
+
+        [radar_enu, radar_enu2d] = live_history_window( ...
+            live_view.history.radar, frame_index, config.radar_history_steps);
+        [esm_enu, esm_enu2d] = live_history_window( ...
+            live_view.history.esm, frame_index, config.esm_history_steps);
+        [platform_enu, platform_enu2d] = live_history_window( ...
+            live_view.history.platform, frame_index, config.platform_history_steps);
+        [system_enu, system_enu2d] = live_history_window( ...
+            live_view.history.system, frame_index, config.system_history_steps);
 
         set(live_view.h_radar3d, 'XData', radar_enu(1, :), ...
             'YData', radar_enu(2, :), 'ZData', radar_enu(3, :));
         set(live_view.h_radar2d, 'XData', radar_enu2d(1, :), ...
             'YData', radar_enu2d(2, :));
+        set(live_view.h_esm3d, 'XData', esm_enu(1, :), ...
+            'YData', esm_enu(2, :), 'ZData', esm_enu(3, :));
+        set(live_view.h_esm2d, 'XData', esm_enu2d(1, :), ...
+            'YData', esm_enu2d(2, :));
         set(live_view.h_platform3d, 'XData', platform_enu(1, :), ...
             'YData', platform_enu(2, :), 'ZData', platform_enu(3, :));
         set(live_view.h_platform2d, 'XData', platform_enu2d(1, :), ...
@@ -1526,7 +1711,7 @@ function simulation_gui()
         set(live_view.h_system2d, 'XData', system_enu2d(1, :), ...
             'YData', system_enu2d(2, :));
 
-        labels = [radar_labels, platform_labels, system_labels];
+        labels = [radar_labels, esm_labels, platform_labels, system_labels];
         app_data.live_view = update_live_labels(app_data.live_view, labels);
         app_data = apply_live_view_visibility(app_data);
         elapsed_s = toc(render_timer);
@@ -1539,10 +1724,13 @@ function simulation_gui()
     end
 
     function [enu, enu2d, labels] = live_radar_measurements(sensor_meas, ...
-            ownship_state, sim_config, anim_data, frame_index)
+            ownship_state, sim_config, anim_data, frame_index, include_labels)
+        if nargin < 6
+            include_labels = true;
+        end
         enu = zeros(3, 0);
         enu2d = zeros(3, 0);
-        labels = repmat(struct('pos3d', [], 'pos2d', [], 'text', ''), 1, 0);
+        labels = repmat(struct('pos3d', [], 'pos2d', [], 'text', '', 'layer', 'radar'), 1, 0);
         if isempty(sensor_meas)
             return;
         end
@@ -1565,18 +1753,76 @@ function simulation_gui()
                     sim_config, anim_data, frame_index);
                 enu(:, end + 1) = point_enu; %#ok<AGROW>
                 enu2d(:, end + 1) = point_enu2d; %#ok<AGROW>
-                labels(end + 1) = struct('pos3d', point_enu, 'pos2d', point_enu2d, ...
-                    'text', sprintf('雷达\nR %.1fkm A %.1fdeg E %.1fdeg', ...
-                    meas(1) / 1000, meas(2) * 180 / pi, meas(3) * 180 / pi)); %#ok<AGROW>
+                if include_labels
+                    labels(end + 1) = struct('pos3d', point_enu, 'pos2d', point_enu2d, ...
+                        'text', sprintf('雷达\nR %.1fkm A %.1fdeg E %.1fdeg', ...
+                        meas(1) / 1000, meas(2) * 180 / pi, meas(3) * 180 / pi), ...
+                        'layer', 'radar'); %#ok<AGROW>
+                end
             end
         end
     end
 
-    function [enu, enu2d, labels] = live_track_points(tracks, identity, ...
-            prefix, ownship_state, sim_config, anim_data, frame_index)
+    function [enu, enu2d, labels] = live_esm_measurements(sensor_meas, ...
+            ownship_state, sim_config, anim_data, frame_index, include_labels)
+        % ESM量测仅有方位角。以视图自适应距离投影为方向提示，绝不使用真值距离。
+        if nargin < 6
+            include_labels = true;
+        end
         enu = zeros(3, 0);
         enu2d = zeros(3, 0);
-        labels = repmat(struct('pos3d', [], 'pos2d', [], 'text', ''), 1, 0);
+        labels = repmat(struct('pos3d', [], 'pos2d', [], 'text', '', 'layer', 'esm'), 1, 0);
+        if isempty(sensor_meas)
+            return;
+        end
+        projection_range_m = esm_display_projection_range(anim_data);
+        for sensor_index = 1:numel(sensor_meas)
+            sensor = sensor_meas(sensor_index);
+            if ~isfield(sensor, 'sensor_type') || ~strcmpi(sensor.sensor_type, 'esm') || ...
+                    ~isfield(sensor, 'detections') || isempty(sensor.detections)
+                continue;
+            end
+            for det_index = 1:numel(sensor.detections)
+                det = sensor.detections(det_index);
+                if ~isfield(det, 'meas_value') || ~isscalar(det.meas_value) || ...
+                        ~isfinite(det.meas_value)
+                    continue;
+                end
+                az_rad = det.meas_value;
+                [north_m, east_m, down_m] = spherical_to_cartesian( ...
+                    projection_range_m, az_rad, 0);
+                pos_ecef = ned_to_ecef([north_m, east_m, down_m], ...
+                    ownship_state.pos_ecef, ownship_state.pos_lla);
+                [point_enu, point_enu2d] = ecef_to_live_enu(pos_ecef, ...
+                    sim_config, anim_data, frame_index);
+                enu(:, end + 1) = point_enu; %#ok<AGROW>
+                enu2d(:, end + 1) = point_enu2d; %#ok<AGROW>
+                if include_labels
+                    labels(end + 1) = struct('pos3d', point_enu, 'pos2d', point_enu2d, ...
+                        'text', sprintf('ESM方位\nA %.1fdeg\n投影 %.0fkm', ...
+                        az_rad * 180 / pi, projection_range_m / 1000), ...
+                        'layer', 'esm'); %#ok<AGROW>
+                end
+            end
+        end
+    end
+
+    function projection_range_m = esm_display_projection_range(anim_data)
+        % 该距离只用于把无距离的ESM方位显示到当前视图内，不代表量测距离。
+        x_limits = xlim(anim_data.ax2d);
+        y_limits = ylim(anim_data.ax2d);
+        projection_range_m = min(20e3, 0.25 * max(diff(x_limits), diff(y_limits)));
+        projection_range_m = max(2e3, projection_range_m);
+    end
+
+    function [enu, enu2d, labels] = live_track_points(tracks, identity, ...
+            prefix, layer_name, ownship_state, sim_config, anim_data, frame_index, include_labels)
+        if nargin < 9
+            include_labels = true;
+        end
+        enu = zeros(3, 0);
+        enu2d = zeros(3, 0);
+        labels = repmat(struct('pos3d', [], 'pos2d', [], 'text', '', 'layer', layer_name), 1, 0);
         if isempty(tracks)
             return;
         end
@@ -1589,8 +1835,11 @@ function simulation_gui()
                 tracks(track_index).pos_ecef, sim_config, anim_data, frame_index);
             enu(:, end + 1) = point_enu; %#ok<AGROW>
             enu2d(:, end + 1) = point_enu2d; %#ok<AGROW>
-            labels(end + 1) = struct('pos3d', point_enu, 'pos2d', point_enu2d, ...
-                'text', live_track_label(prefix, tracks(track_index), identity, ownship_state)); %#ok<AGROW>
+            if include_labels
+                labels(end + 1) = struct('pos3d', point_enu, 'pos2d', point_enu2d, ...
+                    'text', live_track_label(prefix, tracks(track_index), identity, ownship_state), ...
+                    'layer', layer_name); %#ok<AGROW>
+            end
         end
     end
 
@@ -1647,9 +1896,11 @@ function simulation_gui()
                 set(live_view.h_label2d(label_index), 'Position', ...
                     [pos2d(1), pos2d(2) + 150, 0], ...
                     'String', label.text, 'Visible', 'on');
+                live_view.label_layers{label_index} = label.layer;
             else
                 set(live_view.h_label3d(label_index), 'Visible', 'off');
                 set(live_view.h_label2d(label_index), 'Visible', 'off');
+                live_view.label_layers{label_index} = '';
             end
         end
     end
@@ -1662,11 +1913,13 @@ function simulation_gui()
         enabled = ui_checkbox_value(app_data, 'h_live_display', true);
         set_live_handles_visible({live_view.h_radar3d, live_view.h_radar2d}, ...
             enabled && ui_checkbox_value(app_data, 'h_show_radar_meas', true));
+        set_live_handles_visible({live_view.h_esm3d, live_view.h_esm2d}, ...
+            enabled && ui_checkbox_value(app_data, 'h_show_esm_meas', true));
         set_live_handles_visible({live_view.h_platform3d, live_view.h_platform2d}, ...
             enabled && ui_checkbox_value(app_data, 'h_show_platform_tracks', true));
         set_live_handles_visible({live_view.h_system3d, live_view.h_system2d}, ...
             enabled && ui_checkbox_value(app_data, 'h_show_fused_tracks', true));
-        set_live_labels_visible(live_view, ...
+        set_live_labels_visible(app_data, live_view, ...
             enabled && ui_checkbox_value(app_data, 'h_live_labels', true));
     end
 
@@ -1683,14 +1936,15 @@ function simulation_gui()
         end
     end
 
-    function set_live_labels_visible(live_view, is_visible)
+    function set_live_labels_visible(app_data, live_view, is_visible)
         active_count = 0;
         if isfield(live_view, 'active_label_count')
             active_count = live_view.active_label_count;
         end
         for label_index = 1:numel(live_view.h_label3d)
             value = 'off';
-            if is_visible && label_index <= active_count
+            if is_visible && label_index <= active_count && ...
+                    live_label_layer_visible(app_data, live_view, label_index)
                 value = 'on';
             end
             if isgraphics(live_view.h_label3d(label_index))
@@ -1699,6 +1953,23 @@ function simulation_gui()
             if isgraphics(live_view.h_label2d(label_index))
                 set(live_view.h_label2d(label_index), 'Visible', value);
             end
+        end
+    end
+
+    function is_visible = live_label_layer_visible(app_data, live_view, label_index)
+        is_visible = true;
+        if ~isfield(live_view, 'label_layers') || label_index > numel(live_view.label_layers)
+            return;
+        end
+        switch live_view.label_layers{label_index}
+            case 'radar'
+                is_visible = ui_checkbox_value(app_data, 'h_show_radar_meas', true);
+            case 'esm'
+                is_visible = ui_checkbox_value(app_data, 'h_show_esm_meas', true);
+            case 'platform'
+                is_visible = ui_checkbox_value(app_data, 'h_show_platform_tracks', true);
+            case 'system'
+                is_visible = ui_checkbox_value(app_data, 'h_show_fused_tracks', true);
         end
     end
 
@@ -1714,13 +1985,72 @@ function simulation_gui()
             setappdata(fig, 'track_anim_data', app.anim_data);
         end
         app = apply_live_view_visibility(app);
-        set(fig, 'UserData', app);
         if ~app.sim_running && ~isempty(app.anim_data)
             frame_index = max(1, min(app.playback_frame, app.anim_data.n_steps));
             draw_anim_frame(app.anim_data, frame_index);
             update_fused_tracks_visuals(app.anim_data, frame_index);
+            app = refresh_live_history_from_results(app, frame_index);
         end
+        set(fig, 'UserData', app);
         drawnow limitrate;
+    end
+
+    function app_data = refresh_live_history_from_results(app_data, frame_index)
+        % 仿真结束后，设置N值或拖动回放时从已保存结果重建对应时间窗口。
+        if ~isfield(app_data, 'results') || isempty(app_data.results) || ...
+                ~isfield(app_data.results, 'ground_truth') || ...
+                ~isfield(app_data.results, 'sim_config') || isempty(app_data.live_view)
+            return;
+        end
+        results = app_data.results;
+        sim_config = results.sim_config;
+        ground_truth = results.ground_truth;
+        frame_index = max(1, min(frame_index, ...
+            size(ground_truth.ownship_traj.pos_ecef, 2)));
+        config = live_display_config(app_data, sim_config.dt);
+        max_steps = max([config.radar_history_steps, config.esm_history_steps, ...
+            config.platform_history_steps, config.system_history_steps]);
+        first_step = max(1, frame_index - max_steps + 1);
+        app_data.live_view.history = init_live_point_history();
+        last_state = [];
+        last_meas = [];
+        last_platform = [];
+        last_system = [];
+        last_identity = [];
+        for step_index = first_step:frame_index
+            ownship_state = result_ownship_state(results, ground_truth, step_index, sim_config.dt);
+            sensor_meas = history_cell_value(results, 'sensor_meas_history', step_index);
+            platform_tracks = history_cell_value(results, 'platform_tracks_history', step_index);
+            system_tracks = history_cell_value(results, 'fusion_tracks_history', step_index);
+            identity = history_cell_value(results, 'fusion_identity_history', step_index);
+            app_data = capture_live_point_history(app_data, sim_config, ownship_state, ...
+                sensor_meas, platform_tracks, system_tracks, identity, step_index);
+            last_state = ownship_state;
+            last_meas = sensor_meas;
+            last_platform = platform_tracks;
+            last_system = system_tracks;
+            last_identity = identity;
+        end
+        [app_data, ~] = update_live_situation_view(app_data, sim_config, last_state, ...
+            last_meas, last_platform, last_system, last_identity, frame_index);
+    end
+
+    function ownship_state = result_ownship_state(results, ground_truth, step_index, dt)
+        ownship_state = struct();
+        ownship_state.pos_ecef = ground_truth.ownship_traj.pos_ecef(:, step_index)';
+        ownship_state.pos_lla = ground_truth.ownship_traj.pos_lla(:, step_index)';
+        ownship_state.vel_ecef = ground_truth.ownship_traj.vel_ecef(:, step_index)';
+        ownship_state.attitude = results.ownship.attitude;
+        ownship_state.sensors = results.ownship.sensors;
+        ownship_state.time = step_index * dt;
+        ownship_state.step = step_index;
+    end
+
+    function value = history_cell_value(results, field_name, step_index)
+        value = [];
+        if isfield(results, field_name) && numel(results.(field_name)) >= step_index
+            value = results.(field_name){step_index};
+        end
     end
 
     function alive = gui_is_alive()
@@ -1930,6 +2260,13 @@ function simulation_gui()
         cfg.live_history_steps = get(app.h_live_history_steps, 'Value');
         cfg.live_labels = get(app.h_live_labels, 'Value');
         cfg.show_radar_meas = get(app.h_show_radar_meas, 'Value');
+        cfg.show_esm_meas = get(app.h_show_esm_meas, 'Value');
+        cfg.radar_history_steps = get(app.h_radar_history_steps, 'Value');
+        cfg.esm_history_steps = get(app.h_esm_history_steps, 'Value');
+        cfg.platform_history_steps = get(app.h_platform_history_steps, 'Value');
+        cfg.system_history_steps = get(app.h_system_history_steps, 'Value');
+        cfg.show_platform_tracks = get(app.h_show_platform_tracks, 'Value');
+        cfg.show_fused_tracks = get(app.h_show_fused_tracks, 'Value');
 
         % 本机参数
     cfg.own_lat   = get(app.h_own_lat, 'Value');
@@ -2047,6 +2384,13 @@ function simulation_gui()
     if isfield(cfg, 'live_history_steps'), set(app.h_live_history_steps, 'Value', cfg.live_history_steps); end
     if isfield(cfg, 'live_labels'), set(app.h_live_labels, 'Value', logical(cfg.live_labels)); end
     if isfield(cfg, 'show_radar_meas'), set(app.h_show_radar_meas, 'Value', logical(cfg.show_radar_meas)); end
+    if isfield(cfg, 'show_esm_meas'), set(app.h_show_esm_meas, 'Value', logical(cfg.show_esm_meas)); end
+    if isfield(cfg, 'radar_history_steps'), set(app.h_radar_history_steps, 'Value', cfg.radar_history_steps); end
+    if isfield(cfg, 'esm_history_steps'), set(app.h_esm_history_steps, 'Value', cfg.esm_history_steps); end
+    if isfield(cfg, 'platform_history_steps'), set(app.h_platform_history_steps, 'Value', cfg.platform_history_steps); end
+    if isfield(cfg, 'system_history_steps'), set(app.h_system_history_steps, 'Value', cfg.system_history_steps); end
+    if isfield(cfg, 'show_platform_tracks'), set(app.h_show_platform_tracks, 'Value', logical(cfg.show_platform_tracks)); end
+    if isfield(cfg, 'show_fused_tracks'), set(app.h_show_fused_tracks, 'Value', logical(cfg.show_fused_tracks)); end
 
         % 恢复本机参数
     if isfield(cfg, 'own_lat'),  set(app.h_own_lat, 'Value', to_str(cfg.own_lat)); end
@@ -2204,17 +2548,11 @@ function simulation_gui()
 
     draw_anim_frame(app.anim_data, new_frame);
     update_fused_tracks_visuals(app.anim_data, new_frame);
+    app = refresh_live_history_from_results(app, new_frame);
 
     % 更新传感器统计表
     app = update_sensor_stats_table(app, app.results, new_frame);
-
-        % 更新传感器覆盖范围 (如果有显示)
-        if ~isempty(app.results)
-            own_pos_enu = app.anim_data.own_enu(:, new_frame);
-            sensor_config = app.sensor_custom_params;
-            selected_sensors = app.results.ownship.sensors;
-            update_sensor_ranges(app, own_pos_enu, sensor_config, selected_sensors);
-        end
+    set(fig, 'UserData', app);
 
         drawnow limitrate;
     end
@@ -2233,6 +2571,8 @@ function simulation_gui()
         set(fig, 'UserData', app);
     draw_anim_frame(app.anim_data, 1);
     update_fused_tracks_visuals(app.anim_data, 1);
+    app = refresh_live_history_from_results(app, 1);
+    set(fig, 'UserData', app);
     end
 
     function cb_playback_speed(~, ~)
@@ -2252,17 +2592,12 @@ function simulation_gui()
         set(fig, 'UserData', app);
     draw_anim_frame(app.anim_data, val);
     update_fused_tracks_visuals(app.anim_data, val);
+    app = refresh_live_history_from_results(app, val);
 
     % 更新传感器统计表
     app = update_sensor_stats_table(app, app.results, val);
+    set(fig, 'UserData', app);
 
-        % 更新传感器覆盖范围
-        if ~isempty(app.results)
-            own_pos_enu = app.anim_data.own_enu(:, val);
-            sensor_config = app.sensor_custom_params;
-            selected_sensors = app.results.ownship.sensors;
-            update_sensor_ranges(app, own_pos_enu, sensor_config, selected_sensors);
-        end
     end
 
     function cb_playback_stop_timer()
@@ -2284,29 +2619,8 @@ function simulation_gui()
         end
     end
 
-    function cb_toggle_sensor_range(~, ~)
-        % 切换传感器覆盖范围显示
-        app = get(fig, 'UserData');
-        if isempty(app.anim_data) || isempty(app.results)
-            return;
-        end
-
-        % 获取当前帧和本机位置
-        frame_idx = app.playback_frame;
-        own_pos_enu = app.anim_data.own_enu(:, frame_idx);
-
-        % 获取传感器参数
-        sensor_config = app.sensor_custom_params;
-
-        % 获取选中的传感器
-        selected_sensors = app.results.ownship.sensors;
-
-        % 更新传感器覆盖显示
-        update_sensor_ranges(app, own_pos_enu, sensor_config, selected_sensors);
-    end
-
     function cb_toggle_track_visibility(~, ~)
-        % 图例点击在 R2022 UIAxes 下不稳定，轨迹显隐由明确的图层复选框控制。
+        % 图例点击在 R2022 UIAxes 下不稳定，点迹图层由明确的复选框控制。
         if ~gui_is_alive()
             return;
         end
@@ -2319,9 +2633,6 @@ function simulation_gui()
         end
         if ~isempty(anim_data)
             layer_visibility = struct( ...
-                'ownship', ui_checkbox_value(app, 'h_show_ownship_track', true), ...
-                'enemy', ui_checkbox_value(app, 'h_show_enemy_tracks', true), ...
-                'friendly', ui_checkbox_value(app, 'h_show_friendly_tracks', true), ...
                 'platform', ui_checkbox_value(app, 'h_show_platform_tracks', true), ...
                 'system', ui_checkbox_value(app, 'h_show_fused_tracks', true));
             set_track_layer_visibility(anim_data, layer_visibility);
@@ -2827,10 +3138,10 @@ function simulation_gui()
         anim_data.h_fused_head2d = cell(n_fused, 1);
         anim_data.h_fused_legend3d = plot3(anim_data.ax3d, NaN, NaN, NaN, '--', ...
             'Color', [0.7, 0.0, 0.8], 'LineWidth', 1.8, ...
-            'DisplayName', '体系融合航迹');
+            'HandleVisibility', 'off');
         anim_data.h_fused_legend2d = plot(anim_data.ax2d, NaN, NaN, '--', ...
             'Color', [0.7, 0.0, 0.8], 'LineWidth', 1.6, ...
-            'DisplayName', '体系融合航迹');
+            'HandleVisibility', 'off');
 
         for ii = 1:n_fused
             anim_data.h_fused_line3d{ii} = plot3(anim_data.ax3d, NaN, NaN, NaN, '--', ...
@@ -2848,7 +3159,6 @@ function simulation_gui()
         % 平台融合已写入 platform_tracks_history；此前仅绘制体系级层，
         % 会导致平台融合的实际输出在GUI中不可见。
         anim_data = init_platform_tracks_visuals(anim_data, results, sim_config);
-        refresh_track_legends(anim_data);
     end
 
     function anim_data = init_platform_tracks_visuals(anim_data, results, sim_config)
@@ -2877,9 +3187,9 @@ function simulation_gui()
         anim_data.h_platform_line2d = cell(n_platform, 1);
         anim_data.h_platform_head2d = cell(n_platform, 1);
         anim_data.h_platform_legend3d = plot3(anim_data.ax3d, NaN, NaN, NaN, '-.', ...
-            'Color', platform_color, 'LineWidth', 1.6, 'DisplayName', '平台融合航迹');
+            'Color', platform_color, 'LineWidth', 1.6, 'HandleVisibility', 'off');
         anim_data.h_platform_legend2d = plot(anim_data.ax2d, NaN, NaN, '-.', ...
-            'Color', platform_color, 'LineWidth', 1.5, 'DisplayName', '平台融合航迹');
+            'Color', platform_color, 'LineWidth', 1.5, 'HandleVisibility', 'off');
 
         for ii = 1:n_platform
             anim_data.h_platform_line3d{ii} = plot3(anim_data.ax3d, NaN, NaN, NaN, '-.', ...
@@ -3622,7 +3932,14 @@ function simulation_gui()
         fprintf(fid, '    "refresh_hz": %g,\n', cfg.live_refresh_hz);
         fprintf(fid, '    "history_steps": %g,\n', cfg.live_history_steps);
         fprintf(fid, '    "current_point_labels": %s,\n', lower(mat2str(logical(cfg.live_labels))));
-        fprintf(fid, '    "show_radar_measurements": %s\n', lower(mat2str(logical(cfg.show_radar_meas))));
+        fprintf(fid, '    "show_radar_measurements": %s,\n', lower(mat2str(logical(cfg.show_radar_meas))));
+        fprintf(fid, '    "show_esm_measurements": %s,\n', lower(mat2str(logical(cfg.show_esm_meas))));
+        fprintf(fid, '    "radar_history_steps": %g,\n', cfg.radar_history_steps);
+        fprintf(fid, '    "esm_history_steps": %g,\n', cfg.esm_history_steps);
+        fprintf(fid, '    "platform_history_steps": %g,\n', cfg.platform_history_steps);
+        fprintf(fid, '    "system_history_steps": %g,\n', cfg.system_history_steps);
+        fprintf(fid, '    "show_platform_tracks": %s,\n', lower(mat2str(logical(cfg.show_platform_tracks))));
+        fprintf(fid, '    "show_system_tracks": %s\n', lower(mat2str(logical(cfg.show_fused_tracks))));
         fprintf(fid, '  },\n');
         fprintf(fid, '  "ownship": {\n');
         fprintf(fid, '    "position_lla": [%s, %s, %s],\n', cfg.own_lat, cfg.own_lon, cfg.own_alt);

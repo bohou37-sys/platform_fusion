@@ -20,6 +20,7 @@ function sensor_meas = tcas_sensor(ground_truth, ownship_state, tcas_params, t, 
 %     .detections(d).attributes = struct (.alert_level: 'none'/'TA'/'RA')
 
     sensor_meas.sensor_id    = 6;
+    sensor_meas.source_uid   = 'onboard_tcas_6';
     sensor_meas.sensor_type  = 'tcas';
     sensor_meas.time         = t;
     sensor_meas.n_detections = 0;

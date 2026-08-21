@@ -19,6 +19,7 @@ function sensor_meas = adsb_sensor(ground_truth, ownship_state, adsb_params, t, 
 %     .detections(d).attributes = struct (.icao_code, .callsign, .type_code_adsb)
 
     sensor_meas.sensor_id    = 5;
+    sensor_meas.source_uid   = 'onboard_adsb_5';
     sensor_meas.sensor_type  = 'adsb';
     sensor_meas.time         = t;
     sensor_meas.n_detections = 0;

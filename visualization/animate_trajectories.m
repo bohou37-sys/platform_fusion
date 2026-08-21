@@ -17,7 +17,7 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
 %     .n_targets     - 目标数
 %     .own_enu       - [3 x n_steps] 本机ENU坐标
 %     .tgt_enu       - {n_targets x 1} cell, 每项 [3 x n_steps]
-%     .tgt_colors    - {n_targets x 1} cell, 每项 [1x3] RGB
+%     .tgt_colors    - {n_targets x 1} cell, 每项为中性真值背景色
 %     .tgt_lines3d   - {n_targets x 1} 线型字符串
 %     .tgt_names     - {n_targets x 1} 图例名
 %     .h_own_line3d  - 本机3D线句柄
@@ -39,14 +39,8 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
     n_targets = ground_truth.n_targets;
     dt = sim_config.dt;
 
-    % 颜色定义
-    affil_colors = {
-        [0.9, 0.7, 0.0];   % 0=未知
-        [0.9, 0.1, 0.1];   % 1=敌方
-        [0.1, 0.7, 0.2];   % 2=我方
-        [0.0, 0.7, 0.9];   % 3=民航
-    };
-    affil_names = {'未知', '敌方', '我方', '民航'};
+    % 真值轨迹只提供几何背景，不再编码敌我或本机身份；颜色留给四类数据点迹。
+    truth_color = [0.42, 0.42, 0.42];
     line_styles = {'-', '--', '-.'};
     motion_list = {'CV', 'CA', 'CT'};
 
@@ -75,10 +69,8 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
         end
         tgt_enu{ti} = [tgt_ned(2, :); tgt_ned(1, :); -tgt_ned(3, :)];
 
-        aidx = tgt_info.affiliation + 1;
-        if aidx < 1 || aidx > 4, aidx = 1; end
-        tgt_affiliations(ti) = aidx - 1;
-        tgt_colors{ti} = affil_colors{aidx};
+        tgt_affiliations(ti) = tgt_info.affiliation;
+        tgt_colors{ti} = truth_color;
 
         tgt_motion = 'CV';
         if isfield(tgt_info, 'motion_model')
@@ -88,8 +80,7 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
         if isempty(ls_idx), ls_idx = 1; end
         tgt_ls{ti} = line_styles{ls_idx};
 
-        tgt_names{ti} = sprintf('T%d %s (%s)', ...
-            tgt_info.id, tgt_info.model_name, affil_names{aidx});
+        tgt_names{ti} = sprintf('T%d %s', tgt_info.id, tgt_info.model_name);
     end
 
     % 有界交叉场景的目标随本机前移。全局坐标会叠加本机航程，使本应
@@ -136,8 +127,7 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
         all_e = [all_e, gr_enu(1, :)]; %#ok<AGROW>
         all_n = [all_n, gr_enu(2, :)]; %#ok<AGROW>
     end
-    % 增大margin以容纳传感器范围显示 (最大传感器范围370km)
-    % 如果场景较小, 至少留出50km的空间; 如果场景较大, 留出20%的边距
+    % 为真值背景和融合点迹保留可读边距。
     data_range_xy = max(all_e) - min(all_e);
     margin_xy = max(50e3, data_range_xy * 0.2);
     margin_z  = max(500, (max(all_u) - min(all_u)) * 0.08);
@@ -174,24 +164,11 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
 
     % 起点标记 (静态)
     plot3(ax3d, own_enu(1,1), own_enu(2,1), own_enu(3,1), ...
-        'p', 'MarkerSize', 14, 'MarkerFaceColor', [0,0.3,0.9], ...
+        'p', 'MarkerSize', 14, 'MarkerFaceColor', truth_color, ...
         'MarkerEdgeColor', 'k', 'HandleVisibility', 'off');
     text(ax3d, own_enu(1,1), own_enu(2,1), own_enu(3,1)+200, ...
         '本机起点', 'FontSize', 8, 'FontWeight', 'bold', ...
-        'Color', [0,0.3,0.9], 'HorizontalAlignment', 'center');
-    for ti = 1:n_targets
-        plot3(ax3d, tgt_enu{ti}(1,1), tgt_enu{ti}(2,1), tgt_enu{ti}(3,1), ...
-            'x', 'MarkerSize', 8, 'MarkerEdgeColor', tgt_colors{ti}, ...
-            'LineWidth', 1.4, 'HandleVisibility', 'off');
-        tinfo = ground_truth.target_info(ti);
-        if n_targets <= 8
-            text(ax3d, tgt_enu{ti}(1,1), tgt_enu{ti}(2,1), tgt_enu{ti}(3,1)+200, ...
-                sprintf('T%d %s', tinfo.id, tinfo.model_name), ...
-                'FontSize', 7, 'Color', tgt_colors{ti}, 'FontWeight', 'bold', ...
-                'HorizontalAlignment', 'center');
-        end
-    end
-
+        'Color', truth_color, 'HorizontalAlignment', 'center');
     % 地面雷达站标记 (3D, 静态)
     % 注意: ref_lla 高度为本机高度, 地面站实际在较低海拔
     % 因此使用固定可见塔高绘制, 避免因高度差导致marker不可见
@@ -220,43 +197,25 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
         end
     end
 
-    % 动态线条和当前位置marker (初始为空)
+    % 真值句柄只为兼容回放数据更新而保留，显示层不绘制动态真值点迹。
     h_own_line3d = plot3(ax3d, NaN, NaN, NaN, '-', ...
-        'Color', [0,0.3,0.9], 'LineWidth', 2.5, 'DisplayName', '本机');
+        'Color', truth_color, 'LineWidth', 2.0, 'Visible', 'off', 'HandleVisibility', 'off');
     h_own_head3d = plot3(ax3d, NaN, NaN, NaN, 'o', ...
-        'MarkerSize', 10, 'MarkerFaceColor', [0,0.3,0.9], ...
-        'MarkerEdgeColor', 'w', 'LineWidth', 1.5, 'HandleVisibility', 'off');
+        'MarkerSize', 10, 'MarkerFaceColor', truth_color, ...
+        'MarkerEdgeColor', 'w', 'LineWidth', 1.5, 'Visible', 'off', 'HandleVisibility', 'off');
 
     h_tgt_line3d = cell(n_targets, 1);
     h_tgt_head3d = cell(n_targets, 1);
     h_truth_legend3d = gobjects(0);
-    % 目标较多时按敌我汇总图例，避免20个条目遮挡轨迹主体。
-    if n_targets > 8
-        h_truth_legend3d = gobjects(1, 2);
-        h_truth_legend3d(1) = plot3(ax3d, NaN, NaN, NaN, '-', 'Color', affil_colors{2}, ...
-            'LineWidth', 2, 'DisplayName', '敌方目标');
-        h_truth_legend3d(2) = plot3(ax3d, NaN, NaN, NaN, '-', 'Color', affil_colors{3}, ...
-            'LineWidth', 2, 'DisplayName', '我方目标');
-        max_target_legend_entries = 0;
-    else
-        max_target_legend_entries = 48;  % R2022a 自动图例最多50项
-    end
     for ti = 1:n_targets
-        legend_visibility = 'on';
-        if ti > max_target_legend_entries
-            legend_visibility = 'off';
-        end
         h_tgt_line3d{ti} = plot3(ax3d, NaN, NaN, NaN, tgt_ls{ti}, ...
             'Color', tgt_colors{ti}, 'LineWidth', 2, 'DisplayName', tgt_names{ti}, ...
-            'HandleVisibility', legend_visibility);
+            'Visible', 'off', 'HandleVisibility', 'off');
         h_tgt_head3d{ti} = plot3(ax3d, NaN, NaN, NaN, 'o', ...
             'MarkerSize', 8, 'MarkerFaceColor', tgt_colors{ti}, ...
-            'MarkerEdgeColor', 'w', 'LineWidth', 1.5, 'HandleVisibility', 'off');
+            'MarkerEdgeColor', 'w', 'LineWidth', 1.5, 'Visible', 'off', 'HandleVisibility', 'off');
     end
-    % R2022a 的 UIAxes 不支持 legend(ax, handles, labels, ...)，该调用会
-    % 返回 0x0 GraphicsPlaceholder。使用 DisplayName + show 兼容创建图例。
-    lg3d = legend(ax3d, 'show', 'Location', 'northeast', 'FontSize', 7);
-    configure_legend(lg3d);
+    legend(ax3d, 'off');
 
     % 时间文本
     if two_d_local_view
@@ -316,88 +275,46 @@ function anim_data = animate_trajectories(ax3d, ax2d, ground_truth, sim_config)
             'HorizontalAlignment', 'left');
 
         plot(ax2d, own_enu_2d(1,1), own_enu_2d(2,1), 'p', ...
-            'MarkerSize', 12, 'MarkerFaceColor', [0,0.3,0.9], ...
+            'MarkerSize', 12, 'MarkerFaceColor', truth_color, ...
             'MarkerEdgeColor', 'k', 'HandleVisibility', 'off');
         text(ax2d, own_enu_2d(1,1), own_enu_2d(2,1)+600, ...
             sprintf('本机 H=%.0fm', own_enu_2d(3,1)), ...
-            'FontSize', 7, 'FontWeight', 'bold', 'Color', [0,0.3,0.9], ...
+            'FontSize', 7, 'FontWeight', 'bold', 'Color', truth_color, ...
             'HorizontalAlignment', 'center');
     end
-    for ti = 1:n_targets
-        tinfo = ground_truth.target_info(ti);
-        plot(ax2d, tgt_enu_2d{ti}(1,1), tgt_enu_2d{ti}(2,1), 'x', ...
-            'MarkerSize', 7, 'MarkerEdgeColor', tgt_colors{ti}, ...
-            'LineWidth', 1.2, 'HandleVisibility', 'off');
-        if n_targets <= 8
-            text(ax2d, tgt_enu_2d{ti}(1,1), tgt_enu_2d{ti}(2,1)+500, ...
-                sprintf('T%d %s\nH=%.0fm', tinfo.id, tinfo.model_name, tgt_enu_2d{ti}(3,1)), ...
-                'FontSize', 6, 'Color', tgt_colors{ti}, 'FontWeight', 'bold', ...
-                'HorizontalAlignment', 'center');
-        end
-    end
-
     % 地面雷达站标记 (2D, 静态)
-    h_gr_first = [];  % 初始为空, 确保 &&/ishandle 不会收到 gobjects(0)
     if ~two_d_local_view && ~isempty(gr_enu)
         for gi = 1:size(gr_enu, 2)
             gx = gr_enu(1, gi); gy = gr_enu(2, gi);
-            gr_max_r = 350e3;  % 默认覆盖圈半径
-            if isfield(sim_config.ground_radars(gi), 'params') && ...
-               isfield(sim_config.ground_radars(gi).params, 'max_range')
-                gr_max_r = sim_config.ground_radars(gi).params.max_range;
-            end
-            % 覆盖范围虚线圈
-            theta_c = linspace(0, 2*pi, 180);
-            plot(ax2d, gx + gr_max_r*cos(theta_c), gy + gr_max_r*sin(theta_c), '--', ...
-                'Color', [0.85, 0.45, 0.0], 'LineWidth', 0.8, 'HandleVisibility', 'off');
-            % 站点marker (首个加入图例)
-            if gi == 1
-                h_gr_first = plot(ax2d, gx, gy, 'v', ...
-                    'MarkerSize', 11, 'MarkerFaceColor', [0.85, 0.45, 0.0], ...
-                    'MarkerEdgeColor', 'k', 'DisplayName', '地面雷达站');
-            else
-                plot(ax2d, gx, gy, 'v', ...
-                    'MarkerSize', 11, 'MarkerFaceColor', [0.85, 0.45, 0.0], ...
-                    'MarkerEdgeColor', 'k', 'HandleVisibility', 'off');
-            end
+            plot(ax2d, gx, gy, 'v', ...
+                'MarkerSize', 11, 'MarkerFaceColor', [0.85, 0.45, 0.0], ...
+                'MarkerEdgeColor', 'k', 'HandleVisibility', 'off');
             text(ax2d, gx, gy + 600, ...
-                sprintf('GR%d\n覆盖%.0fkm', gr_ids(gi), gr_max_r/1000), ...
+                sprintf('GR%d', gr_ids(gi)), ...
                 'FontSize', 6.5, 'FontWeight', 'bold', 'Color', [0.85, 0.45, 0.0], ...
                 'HorizontalAlignment', 'center');
         end
     end
 
-    % 动态线条和marker (初始空)
-    h_own_line2d = plot(ax2d, NaN, NaN, '-', 'Color', [0,0.3,0.9], 'LineWidth', 2.5, ...
-        'DisplayName', '本机');
+    % 真值句柄只为兼容回放数据更新而保留，显示层不绘制动态真值点迹。
+    h_own_line2d = plot(ax2d, NaN, NaN, '-', 'Color', truth_color, 'LineWidth', 2.0, ...
+        'Visible', 'off', 'HandleVisibility', 'off');
     h_own_head2d = plot(ax2d, NaN, NaN, 'o', 'MarkerSize', 9, ...
-        'MarkerFaceColor', [0,0.3,0.9], 'MarkerEdgeColor', 'w', 'LineWidth', 1.5, ...
-        'HandleVisibility', 'off');
+        'MarkerFaceColor', truth_color, 'MarkerEdgeColor', 'w', 'LineWidth', 1.5, ...
+        'Visible', 'off', 'HandleVisibility', 'off');
 
     h_tgt_line2d = cell(n_targets, 1);
     h_tgt_head2d = cell(n_targets, 1);
     h_truth_legend2d = gobjects(0);
-    if n_targets > 8
-        h_truth_legend2d = gobjects(1, 2);
-        h_truth_legend2d(1) = plot(ax2d, NaN, NaN, '-', 'Color', affil_colors{2}, ...
-            'LineWidth', 2, 'DisplayName', '敌方目标');
-        h_truth_legend2d(2) = plot(ax2d, NaN, NaN, '-', 'Color', affil_colors{3}, ...
-            'LineWidth', 2, 'DisplayName', '我方目标');
-    end
     for ti = 1:n_targets
-        legend_visibility = 'on';
-        if ti > max_target_legend_entries
-            legend_visibility = 'off';
-        end
         h_tgt_line2d{ti} = plot(ax2d, NaN, NaN, tgt_ls{ti}, ...
             'Color', tgt_colors{ti}, 'LineWidth', 2, 'DisplayName', tgt_names{ti}, ...
-            'HandleVisibility', legend_visibility);
+            'Visible', 'off', 'HandleVisibility', 'off');
         h_tgt_head2d{ti} = plot(ax2d, NaN, NaN, 'o', 'MarkerSize', 7, ...
             'MarkerFaceColor', tgt_colors{ti}, 'MarkerEdgeColor', 'w', 'LineWidth', 1.5, ...
-            'HandleVisibility', 'off');
+            'Visible', 'off', 'HandleVisibility', 'off');
     end
-    lg2d = legend(ax2d, 'show', 'Location', 'northeast', 'FontSize', 7);
-    configure_legend(lg2d);
+    legend(ax2d, 'off');
 
     if two_d_local_view
         h_time_txt2d = title(ax2d, '目标交叉局部俯视图 (相对本机)  t = 0.0s', ...

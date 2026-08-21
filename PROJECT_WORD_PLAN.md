@@ -352,6 +352,7 @@ preprocessed.ground_truth_ref   % 占位调试用，正式算法不应依赖
 
 ```matlab
 sensor_meas.sensor_id
+sensor_meas.source_uid
 sensor_meas.sensor_type
 sensor_meas.time
 sensor_meas.updated
@@ -359,6 +360,19 @@ sensor_meas.n_detections
 sensor_meas.detections
 sensor_meas.status
 ```
+
+`sensor_id` 不是跨来源的全局唯一编号：机载雷达 `sensor_id=1` 表示机载雷达实例1，
+地面雷达 `sensor_id=1` 表示地面站1。跨模块传递、日志索引和关联诊断必须使用
+`source_uid`，或至少使用复合键 `sensor_type + sensor_id`，不能只使用 `sensor_id`。
+
+| 字段 | 含义 | 示例 |
+|---|---|---|
+| `sensor_id` | 类型/来源域内编号；对 `ground_radar` 必须等于站号，用于匹配站点配置 | `1` |
+| `source_uid` | 跨来源全局唯一、稳定的量测源标识 | `onboard_radar_1`、`ground_radar_1` |
+| `sensor_type` | 传感器类别和来源域 | `radar`、`ground_radar` |
+
+`source_uid` 为新增兼容字段，不替代既有 `sensor_id`。现有算法仍可按
+`sensor_type + sensor_id` 工作；地面雷达的 `sensor_id` 不得为了全局去重而改号。
 
 每个检测项统一采用：
 

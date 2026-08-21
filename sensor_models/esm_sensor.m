@@ -20,6 +20,7 @@ function sensor_meas = esm_sensor(ground_truth, ownship_state, esm_params, t, k)
 %                                 affiliation_code, target_type_code, model_name, confidence)
 
     sensor_meas.sensor_id    = 3;
+    sensor_meas.source_uid   = 'onboard_esm_3';
     sensor_meas.sensor_type  = 'esm';
     sensor_meas.time         = t;
     sensor_meas.n_detections = 0;

@@ -32,6 +32,7 @@ function sensor_meas = radar_sensor(ground_truth, ownship_state, radar_params, t
 
     % 初始化输出
     sensor_meas.sensor_id    = 1;
+    sensor_meas.source_uid   = 'onboard_radar_1';
     sensor_meas.sensor_type  = 'radar';
     sensor_meas.time         = t;
     sensor_meas.n_detections = 0;

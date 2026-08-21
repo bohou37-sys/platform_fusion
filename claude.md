@@ -261,7 +261,7 @@ track/
 | `ownship` | 本机状态 | `pos_ecef, vel_ecef, attitude, sensors` |
 | `target(i)` | 第i个目标 | `id, type, affiliation, pos_ecef, vel_ecef, acc_ecef, rcs, has_iff, has_adsb, is_emitter, motion_model, waypoints` |
 | `ground_truth` | 真相数据 | `ownship_traj, target_traj(i).pos(:,k), timestamps` |
-| `sensor_meas(j)` | 第j个传感器的量测 | `sensor_id, sensor_type, time, updated, detections(d).local_track_id, meas_type, meas_value, meas_cov, target_id_true` |
+| `sensor_meas(j)` | 第j个传感器的量测 | `sensor_id, source_uid, sensor_type, time, updated, detections(d).local_track_id, meas_type, meas_value, meas_cov, target_id_true` |
 | `preprocessed_meas` | 预处理后量测 | `time_aligned, pos_unified, cov_unified, sensor_id` |
 | `track(k)` | 第k条航迹 | `track_id, state, cov, sensor_list, status, identity, threat_level` |
 
@@ -346,6 +346,7 @@ target(i).physical     = struct('length', 15.09, 'wingspan', 9.45, ...
 ### 5.4 传感器量测 `sensor_meas`
 ```matlab
 sensor_meas.sensor_id      = 1;              % 传感器编号
+sensor_meas.source_uid     = 'onboard_radar_1'; % 跨来源全局唯一量测源标识
 sensor_meas.sensor_type    = 'radar';         % 传感器类型
 sensor_meas.time           = t;               % 量测时间 (秒)
 sensor_meas.updated        = true;            % 本步是否到达该传感器采样时刻 (见 sensor_update_due.m)
@@ -358,6 +359,11 @@ sensor_meas.detections(d).meas_cov   = [...];  % 量测协方差
 sensor_meas.detections(d).meas_type  = 'range_az_el_rdot'; % 量测类型
 sensor_meas.detections(d).attributes = struct(); % 附加属性信息
 ```
+
+`sensor_id` 仅在 `sensor_type` 对应的来源域内唯一；例如机载 `radar` 和
+`ground_radar` 均可为1。跨模块索引必须使用 `source_uid`，或使用
+`sensor_type + sensor_id` 复合键。对地面雷达，`sensor_id` 同时是站号，必须保留用于
+匹配 `sim_config.ground_radars(i).id`。
 
 ### 5.5 传感器量测类型说明
 | 传感器 | `meas_type` | `meas_value` 格式 | 附加属性 |
@@ -788,10 +794,10 @@ GUI 使用 `uigridlayout` 管理主窗口缩放。
 - **CA加速度配置**: 选择CA运动模型时可设置 An(m/s²)、Ae(m/s²)、Ad(m/s²) 三轴加速度
 - **传感器勾选**: 6种传感器可独立启用/禁用
 - **实时进度**: 仿真过程中实时更新进度百分比和当前检测数
-- **实时态势显示**: 真相轨迹生成后即初始化 3D/2D 图层；主循环在传感器、平台级融合、体系级融合和识别完成后按可配置频率刷新当前雷达量测、平台航迹和体系航迹。运行中不再创建模态 `uiprogressdlg`，用户可直接旋转/缩放视图、切换图层或修改显示控制；停止由主窗口“停止”按钮处理。计算仍保持每个 `sim_config.dt` 步执行，显示默认 10Hz，不改变传感器、关联或融合算法。
-- **有界尾迹与标签**: “实时态势显示”面板可设置 5/10/20Hz 或每步刷新，以及当前最多绘制 20/100/300/500/1000 个仿真步或“全部”。有限窗口下每条线最多 500 个顶点；“全部”同时取消时间窗口和顶点上限，用于离线核查，长场景下不承诺交互流畅。标签采用固定 60 个句柄，只显示当前雷达量测和当前融合航迹。雷达标签显示原始 RAE；平台/体系标签显示识别模块输出的标签、置信度以及由融合航迹相对机载雷达位置反算的 RAE，绝不使用 `target_id_true` 冒充识别结果。
+- **实时态势显示**: 真相轨迹生成后即初始化 3D/2D 图层；主循环在传感器、平台级融合、体系级融合和识别完成后按可配置频率刷新雷达监测、ESM方位检测、平台融合和体系融合四类点迹。运行中不再创建模态 `uiprogressdlg`，用户可直接旋转/缩放视图、切换图层或修改显示控制；停止由主窗口“停止”按钮处理。计算仍保持每个 `sim_config.dt` 步执行，显示默认 10Hz，不改变传感器、关联或融合算法。
+- **点迹图层、有界尾迹与标签**: 运行页只保留“雷达监测点迹、ESM检测点迹、平台融合、体系融合”四个图层开关；每层旁均提供“最近N步”数值框（默认300，可输入任意正整数），按各自窗口独立显示点迹。不显示雷达/光电/ESM/ADI/ADS-B/TCAS的覆盖范围，也不再提供本机、敌方、我方真值的分色或开关。真值目标和本机的动态轨迹/当前位置均不绘制；仅保留静态本机起点和地面雷达站场景标记，且二者不进入图例，颜色只用于四类数据点迹。点迹坐标按每个仿真步进入有界缓存，故界面刷新频率不会丢失低数据率ESM量测；仿真结束后修改N值或拖动回放滑块，会由已保存的量测/融合历史重建该时间窗口。ESM模型只有方位角，GUI以当前视图内的固定距离作方位投影并明确标注，绝不以真值距离伪造位置。实时面板可设置 5/10/20Hz 或每步刷新，以及当前最多绘制 20/100/300/500/1000 个仿真步或“全部”。有限窗口下每条线最多 500 个顶点；“全部”同时取消时间窗口和顶点上限，用于离线核查，长场景下不承诺交互流畅。标签采用固定 60 个句柄，仅标注当前帧，随对应图层开关显示；雷达标签显示原始 RAE，平台/体系标签显示识别模块输出的标签、置信度和由融合航迹相对机载雷达位置反算的 RAE，绝不使用 `target_id_true` 冒充识别结果。
 - **标签渲染与尾迹验证**: 当前点标签使用真实换行符和 `Interpreter='none'`，不再把字面量 `\\n` 交给 MATLAB 文本解释器，避免 `SceneNode` 无效解释器语法警告及其逐帧性能开销。图形对象冒烟验证确认：100步场景从“100步”切换到“20步”后真值线顶点数立即由100变为20；切换“全部”恢复完整历史。
-- **起点和当前点**: 静态起点统一绘制为红/绿 `x`，动态当前目标位置使用红/绿实心圆，因此红绿实心圆不是起点，而是当前时刻的真值目标位置。
+- **起点和当前点**: 仅绘制静态本机起点；本机和全部目标的动态真值轨迹、当前位置与目标起点均不显示，避免与四类数据点迹混淆。
 - **显示诊断**: 结果窗口新增“显示诊断”页，记录刷新频率、尾迹窗口、顶点/标签上限和实际平均/最大绘制耗时，用于验证显示层不会成为仿真瓶颈。
 - **动画与回放**: 仿真开始前初始化3D+2D动态图层；仿真结束后可从滑块回放完整结果，但每次绘制只保留配置的有界尾迹窗口。
 - **结果导出**: 将仿真结果保存为 `.mat` 文件
@@ -1107,3 +1113,9 @@ draw_anim_frame(anim_data, frame_idx)
 - `T2TA_tracks_analyze.m` 的主函数名与文件名统一；默认路径由脚本所在项目解析，自定义微日志路径的真值和空间日志从同一结果目录读取。schema v2 显示采样时刻误差、分段及总体 RMSE；旧日志继续显示甘特图和可用的3D信息，但明确提示精确 RMSE 不可用。空日志、缺字段、损坏 MAT 和非法真值使用稳定错误标识；空间日志在点击3D后惰性加载、校验并由 `onCleanup` 关闭进度框。
 - 宏观分页显式保存页签与坐标轴映射，并验证点击对象属于当前宏观轴，避免点击目标表格或3D按钮时误清空多选。3D轨迹提取对数值空航迹、缺字段及非法ECEF位置安全跳过。
 - 新增 `test_compute_t2ta_rmse`、`test_t2ta_analyzer_smoke`、`test_t2tf_micro_log_rmse_schema` 和统一入口 `run_t2ta_rmse_tests`；同时扩展 `test_system_confirmed_binding_direct_assignment` 验证 `time=32`、`sample_time=24`、历史平台状态、3/3确认及 `d2>200` 直分配。MATLAB 回归输出 `ALL_T2TA_RMSE_TESTS_OK`。
+
+## 45. 2026-08-20 量测源全局唯一标识
+
+- 原始量测结构体 `sensor_meas` 新增 `source_uid`。机载传感器采用 `onboard_<sensor_type>_<sensor_id>`，地面雷达站采用 `ground_radar_<station_id>`，例如 `onboard_radar_1` 与 `ground_radar_1`。
+- 这是向后兼容的接口扩展：原有 `sensor_id` 和 `sensor_type` 均保留，现有平台融合、体系融合、识别和威胁评估算法不需要修改。地面雷达 `sensor_id` 继续表示站号，用于匹配 `sim_config.ground_radars(i).id`。
+- 后续跨模块日志、索引和外部接口不得只以裸 `sensor_id` 作为量测源主键；应优先使用 `source_uid`，兼容旧接口时使用 `sensor_type + sensor_id` 复合键。
