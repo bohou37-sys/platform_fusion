@@ -28,11 +28,10 @@ function sensor_meas = radar_sensor(ground_truth, ownship_state, radar_params, t
 %       .meas_value     - [range, az, el, range_rate] (m, rad, rad, m/s)
 %       .meas_cov       - [4x4] 量测协方差矩阵
 %       .meas_type      - 'range_az_el_rdot'
-%       .attributes     - struct, 附加属性 (.rcs_meas)
+%       .attributes     - struct, 统一识别属性 (.rcs/.type/.friendfoe/.military/.interClass)
 
     % 初始化输出
     sensor_meas.sensor_id    = 1;
-    sensor_meas.source_uid   = 'onboard_radar_1';
     sensor_meas.sensor_type  = 'radar';
     sensor_meas.time         = t;
     sensor_meas.n_detections = 0;
@@ -119,12 +118,17 @@ function sensor_meas = radar_sensor(ground_truth, ownship_state, radar_params, t
         sensor_meas.detections(det_count).meas_value     = [range_meas, az_meas, el_meas, rdot_meas];
         sensor_meas.detections(det_count).meas_cov       = meas_cov;
         sensor_meas.detections(det_count).meas_type      = 'range_az_el_rdot';
-        attrs = struct();
-        attrs.rcs_meas = target_rcs * (0.8 + 0.4*rand()); % RCS起伏
-        % 目标类型分组上报 (规范: 1=运输/民机/预警, 2=战斗机, 3=导弹, 4=其他)
+        attrs = empty_recognition_attributes();
+        attrs.rcs = makeRCSMeasurement(target_rcs);
+        % 目标类型上报 (v2规范: 1战斗机/2非战斗机/3导弹/4舰船/5其它/0未知)
         if ~isfield(radar_params, 'report_type_code') || radar_params.report_type_code
-            attrs.target_type_code = radar_type_group(ground_truth.target_info(i).type_code);
+            correctProb = getRecognitionCorrectProb(radar_params, 0.80);
+            attrs.type = simulate_recognition_code( ...
+                ground_truth.target_info(i).type_code, 1:5, correctProb);
+            attrs.interClass = simulate_recognition_code( ...
+                ground_truth.target_info(i).interClass, 1, correctProb);
         end
+        attrs = complete_recognition_attributes(attrs);
         sensor_meas.detections(det_count).attributes = attrs;
     end
 
@@ -132,17 +136,18 @@ function sensor_meas = radar_sensor(ground_truth, ownship_state, radar_params, t
 
 end
 
-function g = radar_type_group(type_code)
-% 将内部类型编码映射为雷达上报的目标类型分组
-%   1 = 运输机/民航机/预警机, 2 = 战斗机, 3 = 导弹, 4 = 其他
-    switch type_code
-        case {6, 7, 8}      % 民航 / 运输机 / 预警机
-            g = 1;
-        case 1              % 战斗机
-            g = 2;
-        case 4              % 导弹
-            g = 3;
-        otherwise           % 螺旋桨/直升机/无人机等
-            g = 4;
+function attrs = empty_recognition_attributes()
+    attrs = struct('rcs', [], 'type', [], 'friendfoe', [], ...
+        'military', [], 'interClass', []);
+end
+
+function rcs = makeRCSMeasurement(targetRCS)
+    rcs = max(0, targetRCS * (0.8 + 0.4 * rand()));
+end
+
+function correctProb = getRecognitionCorrectProb(params, defaultValue)
+    correctProb = defaultValue;
+    if isfield(params, 'recognition_correct_prob') && ~isempty(params.recognition_correct_prob)
+        correctProb = params.recognition_correct_prob;
     end
 end

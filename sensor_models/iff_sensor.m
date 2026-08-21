@@ -3,8 +3,8 @@ function sensor_meas = iff_sensor(ground_truth, ownship_state, iff_params, t, k)
 %
 % 模拟装备 ADI-out 的军机协同上报:
 % - 仅对装备 ADI-out 的目标有效 (沿用 has_iff 字段标识)
-% - 规范: 仅上报飞机位置(经纬高), 精度由机载惯导决定;
-%   无法上报敌我属性、目标类型、目标型号
+% - 规范: 上报飞机位置(经纬高), 精度由机载惯导决定;
+%   识别属性只提供我方标识和类间属性。
 %
 % 输入:
 %   ground_truth  - struct, 真相数据
@@ -20,7 +20,6 @@ function sensor_meas = iff_sensor(ground_truth, ownship_state, iff_params, t, k)
 %     .detections(d).attributes = struct (.target_state, .altitude_reported)
 
     sensor_meas.sensor_id    = 4;
-    sensor_meas.source_uid   = 'onboard_iff_4';
     sensor_meas.sensor_type  = 'iff';
     sensor_meas.time         = t;
     sensor_meas.n_detections = 0;
@@ -52,7 +51,7 @@ function sensor_meas = iff_sensor(ground_truth, ownship_state, iff_params, t, k)
             continue;
         end
 
-        % ADI 仅上报飞机位置 (精度由机载惯导决定), 不报敌我/类型/型号
+        % ADI 上报飞机位置 (精度由机载惯导决定)
         sigma_pos = 30; if isfield(iff_params, 'sigma_pos'); sigma_pos = iff_params.sigma_pos; end
         sigma_alt = 20; if isfield(iff_params, 'sigma_alt'); sigma_alt = iff_params.sigma_alt; end
 
@@ -69,9 +68,15 @@ function sensor_meas = iff_sensor(ground_truth, ownship_state, iff_params, t, k)
         % 协方差必须使用传感器标准差，而不是本次随机噪声样本的平方。
         meas_cov   = diag([sigma_lat_deg^2, sigma_lon_deg^2, sigma_alt^2]);
 
-        attrs = struct();
+        attrs = empty_recognition_attributes();
+        correctProb = getRecognitionCorrectProb(iff_params, 0.65);
+        attrs.friendfoe = simulate_recognition_code( ...
+            ground_truth.target_info(i).affiliation, 2, correctProb);
+        attrs.interClass = simulate_recognition_code( ...
+            ground_truth.target_info(i).interClass, 1:3, correctProb);
         attrs.target_state      = 1;        % 1=发现 (0不明/1发现/2消失/3暂消/4作废/5改批)
         attrs.altitude_reported = alt_meas;
+        attrs = complete_recognition_attributes(attrs);
 
         det_count = det_count + 1;
         sensor_meas.detections(det_count).target_id_true = ground_truth.target_info(i).id;
@@ -86,4 +91,16 @@ function sensor_meas = iff_sensor(ground_truth, ownship_state, iff_params, t, k)
 
     sensor_meas.n_detections = det_count;
 
+end
+
+function attrs = empty_recognition_attributes()
+    attrs = struct('rcs', [], 'type', [], 'friendfoe', [], ...
+        'military', [], 'interClass', []);
+end
+
+function correctProb = getRecognitionCorrectProb(params, defaultValue)
+    correctProb = defaultValue;
+    if isfield(params, 'recognition_correct_prob') && ~isempty(params.recognition_correct_prob)
+        correctProb = params.recognition_correct_prob;
+    end
 end

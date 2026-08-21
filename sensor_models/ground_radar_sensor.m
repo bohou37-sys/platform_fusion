@@ -13,7 +13,6 @@ function sensor_meas = ground_radar_sensor(ground_truth, radar_site, t, k)
 
     radar_params = radar_site.params;
     sensor_meas.sensor_id    = radar_site.id;
-    sensor_meas.source_uid   = sprintf('ground_radar_%d', radar_site.id);
     sensor_meas.sensor_type  = 'ground_radar';
     sensor_meas.time         = t;
     sensor_meas.n_detections = 0;
@@ -33,7 +32,6 @@ function sensor_meas = ground_radar_sensor(ground_truth, radar_site, t, k)
     for i = 1:n_targets
         target_pos_ecef = ground_truth.target_traj(i).pos_ecef(:, k)';
         target_vel_ecef = ground_truth.target_traj(i).vel_ecef(:, k)';
-        target_rcs      = ground_truth.target_info(i).rcs;
 
         pos_ned = ecef_to_ned(target_pos_ecef, radar_pos_ecef, radar_site.pos_lla);
         [range_true, az_true, el_true] = cartesian_to_spherical(pos_ned(1), pos_ned(2), pos_ned(3));
@@ -79,8 +77,31 @@ function sensor_meas = ground_radar_sensor(ground_truth, radar_site, t, k)
         sensor_meas.detections(det_count).meas_value     = [range_meas, az_meas, el_meas, rdot_meas];
         sensor_meas.detections(det_count).meas_cov       = meas_cov;
         sensor_meas.detections(det_count).meas_type      = 'range_az_el_rdot';
-        sensor_meas.detections(det_count).attributes.rcs_meas = target_rcs * (0.8 + 0.4*rand());
+        attrs = empty_recognition_attributes();
+        correctProb = getRecognitionCorrectProb(radar_params, 0.85);
+        attrs.type = simulate_recognition_code( ...
+            ground_truth.target_info(i).type_code, 1:5, correctProb);
+        attrs.friendfoe = simulate_recognition_code( ...
+            ground_truth.target_info(i).affiliation, 1:3, correctProb);
+        attrs.military = simulate_recognition_code( ...
+            ground_truth.target_info(i).military, 1:2, correctProb);
+        attrs.interClass = simulate_recognition_code( ...
+            ground_truth.target_info(i).interClass, 1:3, correctProb);
+        attrs = complete_recognition_attributes(attrs);
+        sensor_meas.detections(det_count).attributes = attrs;
     end
 
     sensor_meas.n_detections = det_count;
+end
+
+function attrs = empty_recognition_attributes()
+    attrs = struct('rcs', [], 'type', [], 'friendfoe', [], ...
+        'military', [], 'interClass', []);
+end
+
+function correctProb = getRecognitionCorrectProb(params, defaultValue)
+    correctProb = defaultValue;
+    if isfield(params, 'recognition_correct_prob') && ~isempty(params.recognition_correct_prob)
+        correctProb = params.recognition_correct_prob;
+    end
 end

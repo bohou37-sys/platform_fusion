@@ -60,7 +60,7 @@ function sim_config = default_sim_config()
         'sample_stride', 100, ...
         'function_profile', false);
 
-    % 综合识别/威胁评估 v3.1 算法配置
-    sim_config.recognition_v31 = recognition_v31_config();
+    % 综合识别/威胁评估 v2 算法配置
+    sim_config.recognition_v2 = recognition_v2_config();
 
 end

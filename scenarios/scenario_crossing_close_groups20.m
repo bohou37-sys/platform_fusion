@@ -96,6 +96,8 @@ function tgt = make_group_target(tid, prof, affiliation, lat0, lon0, direction, 
 
     target_options = struct();
     target_options.type_name = prof.model_name;
+    target_options.military = prof.military;
+    target_options.interClass = prof.interClass;
     target_options.has_adsb = prof.has_adsb;
     target_options.has_iff = prof.has_adi && affiliation == 2;
     target_options.is_emitter = prof.is_emitter;

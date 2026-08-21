@@ -116,7 +116,7 @@ function tgt = make_random_target(tid, prof, lat0, lon0, rmin, rmax)
 
     % 敌我属性
     if prof.force_civil
-        affiliation = 3;                              % 民航
+        affiliation = 0;                              % 民航目标敌我未知
     elseif rand() < 0.5
         affiliation = 1;                              % 敌方
     else
@@ -125,6 +125,8 @@ function tgt = make_random_target(tid, prof, lat0, lon0, rmin, rmax)
 
     opts = struct();
     opts.type_name  = prof.model_name;
+    opts.military   = prof.military;
+    opts.interClass = prof.interClass;
     opts.has_adsb   = prof.has_adsb;
     opts.has_iff    = prof.has_adi && (affiliation == 2);  % ADI-out: 友军军机
     opts.is_emitter = prof.is_emitter;

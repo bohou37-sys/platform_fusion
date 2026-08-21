@@ -21,6 +21,8 @@ function target = create_target(id, type_code, affiliation, pos_lla, vel_ned, rc
 %                  .physical      - struct, 物理参数 {.length, .wingspan, .height, ...}
 %                  .icao_code     - 字符串, ICAO地址 (ADS-B使用)
 %                  .callsign      - 字符串, 航班号/呼号
+%                  .military      - 军民编码 (1=军用,2=民用,0=未知)
+%                  .interClass    - 类间编码 (1=空中目标,2=海上目标,3=陆地目标,0=未知)
 %
 % 输出:
 %   target - struct, 目标实体结构体
@@ -48,6 +50,8 @@ function target = create_target(id, type_code, affiliation, pos_lla, vel_ned, rc
 
     % 型号名
     target.model_name = get_field_or_default(options, 'type_name', 'unknown');
+    target.military   = get_field_or_default(options, 'military', derive_military(type_code));
+    target.interClass = get_field_or_default(options, 'interClass', derive_inter_class(type_code));
 
     % 位置与速度
     target.pos_lla         = pos_lla(:)';
@@ -79,6 +83,25 @@ function target = create_target(id, type_code, affiliation, pos_lla, vel_ned, rc
     % 物理参数
     target.physical        = get_field_or_default(options, 'physical', struct());
 
+end
+
+function military = derive_military(type_code)
+    if any(type_code == [1, 3, 4])
+        military = 1;
+    else
+        military = 0;
+    end
+end
+
+function interClass = derive_inter_class(type_code)
+    switch type_code
+        case {1, 2, 3}
+            interClass = 1;
+        case 4
+            interClass = 2;
+        otherwise
+            interClass = 0;
+    end
 end
 
 function val = get_field_or_default(s, field, default_val)

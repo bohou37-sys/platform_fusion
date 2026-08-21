@@ -43,13 +43,13 @@ function simulation_gui()
     app.motion_labels = {'CV (匀速)', 'CA (匀加速)', 'CT (协调转弯)'};
 
     % 目标类型
-    app.type_codes  = [1, 2, 3, 4, 5, 6, 7, 8];
-    app.type_labels = {'战斗机(1)', '螺旋桨(2)', '直升机(3)', '导弹(4)', ...
-                       '无人机(5)', '民航(6)', '运输机(7)', '预警机(8)'};
+    app.type_codes  = [1, 2, 3, 4, 5, 0];
+    app.type_labels = {'战斗机(1)', '非战斗机(2)', '导弹(3)', ...
+                       '舰船(4)', '其它(5)', '未知(0)'};
 
-    % 敌我属性
+    % 敌我
     app.affil_codes  = [0, 1, 2, 3];
-    app.affil_labels = {'未知(0)', '敌方(1)', '我方(2)', '民航(3)'};
+    app.affil_labels = {'未知(0)', '敌方(1)', '我方(2)', '友方(3)'};
 
     % 传感器列表
     app.sensor_names = {'radar', 'eoir', 'esm', 'iff', 'adsb', 'tcas'};
@@ -319,7 +319,7 @@ function simulation_gui()
     tgt_lbl_type.Layout.Row = 1; tgt_lbl_type.Layout.Column = 3;
     app.h_tgt_type = uidropdown(param_grid, 'Items', app.type_labels, 'ItemsData', 1:length(app.type_labels), 'Value', 1);
     app.h_tgt_type.Layout.Row = 1; app.h_tgt_type.Layout.Column = 4;
-    tgt_lbl_aff = uilabel(param_grid, 'Text', '属性:', 'HorizontalAlignment', 'left');
+    tgt_lbl_aff = uilabel(param_grid, 'Text', '敌我:', 'HorizontalAlignment', 'left');
     tgt_lbl_aff.Layout.Row = 1; tgt_lbl_aff.Layout.Column = 5;
     app.h_tgt_affil = uidropdown(param_grid, 'Items', app.affil_labels, 'ItemsData', 1:length(app.affil_labels), 'Value', 1);
     app.h_tgt_affil.Layout.Row = 1; app.h_tgt_affil.Layout.Column = 6;
@@ -663,7 +663,10 @@ function simulation_gui()
         idx = get(app.h_tgt_model, 'Value');
         db_entry = app.target_db(idx);
         % 设置类型
-        set(app.h_tgt_type, 'Value', db_entry.type_code);
+        type_idx = find(app.type_codes == db_entry.type_code, 1);
+        if ~isempty(type_idx)
+            set(app.h_tgt_type, 'Value', type_idx);
+        end
         % 设置RCS
     set(app.h_tgt_rcs, 'Value', num2str(db_entry.rcs_typical));
     app = update_sensor_stats_table(app, app.results, app.playback_frame);
@@ -749,7 +752,10 @@ function simulation_gui()
         if ~isempty(db_idx)
             set(app.h_tgt_model, 'Value', db_idx);
         end
-        set(app.h_tgt_type, 'Value', tgt.type_code);
+        type_idx = find(app.type_codes == tgt.type_code, 1);
+        if ~isempty(type_idx)
+            set(app.h_tgt_type, 'Value', type_idx);
+        end
         affil_idx = find(app.affil_codes == tgt.affiliation, 1);
         if ~isempty(affil_idx)
             set(app.h_tgt_affil, 'Value', affil_idx);
@@ -1277,6 +1283,9 @@ function simulation_gui()
                 results.fusion_metrics = compute_fusion_metrics(ground_truth, results.fusion_tracks_history, sim_config);
                 results.pipeline_metrics = compute_pipeline_metrics(ground_truth, results);
             end
+            [results.recognitionResults_v2, results.recognitionTruth_v2, ...
+                results.recognitionAccuracy_v2] = ...
+                collectRecognitionAccuracyFromIdentityHistory(results.fusion_identity_history);
             memory_monitor = memory_monitor_sample(memory_monitor, ...
                 '性能指标计算', n_steps, sim_config.t_total);
             function_memory_profile = memory_function_profile('stop', ...
@@ -3004,6 +3013,9 @@ function simulation_gui()
 
         opts = struct();
         opts.type_name  = model_name;
+        db_entry = app_data.target_db(model_idx);
+        opts.military = db_entry.military;
+        opts.interClass = db_entry.interClass;
         opts.has_iff    = logical(has_iff_val);
         opts.has_adsb   = logical(has_adsb_val);
         opts.is_emitter = logical(is_emitter_val);
@@ -3022,7 +3034,7 @@ function simulation_gui()
         items = {};
         for ti = 1:length(app_data.targets)
             t = app_data.targets(ti);
-            affil_str = {'未知','敌方','我方','民航'};
+            affil_str = {'未知','敌方','我方','友方'};
             a_str = affil_str{t.affiliation + 1};
             items{end+1} = sprintf('[%d] %s | %s | %s | Alt=%.0fm', ...
                 t.id, t.model_name, t.type_name_en, a_str, t.pos_lla(3)); %#ok<AGROW>
@@ -3390,11 +3402,12 @@ function simulation_gui()
         eval_grid.Padding = [10 10 10 10];
 
         metrics = results.pipeline_metrics;
+        recognitionAccuracy = field_or(results, 'recognitionAccuracy_v2', []);
         summary_text = sprintf(['平台RMSE: %s m | 体系RMSE: %s m | ' ...
-            '识别联合准确率: %s | 威胁输出: %d | 总耗时均值: %s ms'], ...
+            '类型识别准确率: %s | 威胁输出: %d | 总耗时均值: %s ms'], ...
             metric_text(metrics.platform_fusion.position_rmse_m, '%.1f'), ...
             metric_text(metrics.system_fusion.position_rmse_m, '%.1f'), ...
-            metric_text(metrics.identification.joint_accuracy_pct, '%.1f%%'), ...
+            metric_text(recognition_accuracy_pct(recognitionAccuracy, 'type'), '%.1f%%'), ...
             metrics.threat.evaluated_samples, ...
             metric_text(metrics.timing.total_s.mean_ms, '%.1f'));
         summary_label = uilabel(eval_grid, 'Text', summary_text, 'FontWeight', 'bold');
@@ -3410,9 +3423,10 @@ function simulation_gui()
         add_stage_tab(tabs, '体系级融合', track_metric_rows( ...
             metrics.system_fusion, metrics.timing.system_s));
         add_stage_tab(tabs, '综合识别', identification_metric_rows( ...
-            metrics.identification, metrics.timing.identification_s));
+            recognitionAccuracy, metrics.timing.identification_s));
+        lastThreatStats = last_frame_threat_stats(field_or(results, 'fusion_threat_history', {}));
         add_stage_tab(tabs, '威胁评估', threat_metric_rows( ...
-            metrics.threat, metrics.timing.threat_s));
+            lastThreatStats, metrics.timing.threat_s));
         if isfield(results, 'memory_profile') && isstruct(results.memory_profile)
             add_stage_tab(tabs, '内存诊断', memory_metric_rows(results.memory_profile));
         end
@@ -3450,33 +3464,116 @@ function simulation_gui()
             '最大耗时 (ms)', metric_text(timing.max_ms, '%.2f')};
     end
 
-    function rows = identification_metric_rows(stage, timing)
+    function rows = identification_metric_rows(recognitionAccuracy, timing)
         rows = { ...
-            '已评估航迹样本数', stage.evaluated_samples; ...
-            '类型识别准确率', metric_text(stage.type_accuracy_pct, '%.1f%%'); ...
-            '敌我识别准确率', metric_text(stage.affil_accuracy_pct, '%.1f%%'); ...
-            '类型和敌我联合准确率', metric_text(stage.joint_accuracy_pct, '%.1f%%'); ...
-            '平均识别置信度', metric_text(stage.mean_confidence, '%.3f'); ...
+            '已评估航迹样本数', recognition_accuracy_sample_count(recognitionAccuracy); ...
+            '类型识别准确率', metric_text(recognition_accuracy_pct(recognitionAccuracy, 'type'), '%.1f%%'); ...
+            '敌我识别准确率', metric_text(recognition_accuracy_pct(recognitionAccuracy, 'friendfoe'), '%.1f%%'); ...
+            '军民识别准确率', metric_text(recognition_accuracy_pct(recognitionAccuracy, 'military'), '%.1f%%'); ...
+            '类间识别准确率', metric_text(recognition_accuracy_pct(recognitionAccuracy, 'interClass'), '%.1f%%'); ...
             '调用次数', timing.calls; ...
             '平均耗时 (ms)', metric_text(timing.mean_ms, '%.2f'); ...
             'P95耗时 (ms)', metric_text(timing.p95_ms, '%.2f'); ...
             '最大耗时 (ms)', metric_text(timing.max_ms, '%.2f')};
     end
 
-    function rows = threat_metric_rows(stage, timing)
+    function nSamples = recognition_accuracy_sample_count(recognitionAccuracy)
+        nSamples = [];
+        if isstruct(recognitionAccuracy) && isfield(recognitionAccuracy, 'nSamples') && ...
+                ~isempty(recognitionAccuracy.nSamples)
+            nSamples = recognitionAccuracy.nSamples;
+        end
+    end
+
+    function accuracyPct = recognition_accuracy_pct(recognitionAccuracy, fieldName)
+        accuracyPct = NaN;
+        if isstruct(recognitionAccuracy) && isfield(recognitionAccuracy, fieldName) && ...
+                isstruct(recognitionAccuracy.(fieldName)) && ...
+                isfield(recognitionAccuracy.(fieldName), 'accuracy') && ...
+                ~isempty(recognitionAccuracy.(fieldName).accuracy)
+            accuracyPct = 100 * recognitionAccuracy.(fieldName).accuracy;
+        end
+    end
+
+    function rows = threat_metric_rows(lastThreatStats, timing)
         rows = { ...
-            '已评估航迹样本数', stage.evaluated_samples; ...
-            '平均威胁评分', metric_text(stage.mean_score, '%.3f'); ...
-            '最高威胁评分', metric_text(stage.max_score, '%.3f'); ...
-            '无威胁数量', stage.level_counts(1); ...
-            '低威胁数量', stage.level_counts(2); ...
-            '中威胁数量', stage.level_counts(3); ...
-            '高威胁数量', stage.level_counts(4); ...
-            '极高威胁数量', stage.level_counts(5); ...
+            '最后一帧目标数', lastThreatStats.nTargets; ...
+            '无威胁数量', lastThreatStats.none; ...
+            '低威胁数量', lastThreatStats.low; ...
+            '中低威胁数量', lastThreatStats.mediumLow; ...
+            '中威胁数量', lastThreatStats.medium; ...
+            '中高威胁数量', lastThreatStats.mediumHigh; ...
+            '高威胁数量', lastThreatStats.high; ...
             '调用次数', timing.calls; ...
             '平均耗时 (ms)', metric_text(timing.mean_ms, '%.2f'); ...
             'P95耗时 (ms)', metric_text(timing.p95_ms, '%.2f'); ...
             '最大耗时 (ms)', metric_text(timing.max_ms, '%.2f')};
+    end
+
+    function stats = last_frame_threat_stats(threatHistory)
+        stats = struct('nTargets', 0, 'none', 0, 'low', 0, ...
+            'mediumLow', 0, 'medium', 0, 'mediumHigh', 0, 'high', 0);
+
+        threatFrame = [];
+        if iscell(threatHistory)
+            for k = numel(threatHistory):-1:1
+                if ~isempty(threatHistory{k})
+                    threatFrame = threatHistory{k};
+                    break;
+                end
+            end
+        elseif isstruct(threatHistory)
+            threatFrame = threatHistory;
+        end
+
+        if isempty(threatFrame)
+            return;
+        end
+
+        stats.nTargets = numel(threatFrame);
+        for i = 1:numel(threatFrame)
+            label = threat_level_label(threatFrame(i));
+            switch label
+                case '无威胁'
+                    stats.none = stats.none + 1;
+                case '低威胁'
+                    stats.low = stats.low + 1;
+                case '中低威胁'
+                    stats.mediumLow = stats.mediumLow + 1;
+                case '中威胁'
+                    stats.medium = stats.medium + 1;
+                case '中高威胁'
+                    stats.mediumHigh = stats.mediumHigh + 1;
+                case '高威胁'
+                    stats.high = stats.high + 1;
+            end
+        end
+    end
+
+    function label = threat_level_label(threatItem)
+        label = '';
+        if isstruct(threatItem) && isfield(threatItem, 'level_label') && ...
+                ~isempty(threatItem.level_label)
+            label = char(string(threatItem.level_label));
+            return;
+        end
+
+        if ~isstruct(threatItem) || ~isfield(threatItem, 'level') || isempty(threatItem.level)
+            return;
+        end
+
+        switch threatItem.level
+            case 0
+                label = '无威胁';
+            case 1
+                label = '低威胁';
+            case 2
+                label = '中威胁';
+            case 3
+                label = '中高威胁';
+            case 4
+                label = '高威胁';
+        end
     end
 
     function rows = display_metric_rows(report)

@@ -20,7 +20,6 @@ function sensor_meas = tcas_sensor(ground_truth, ownship_state, tcas_params, t, 
 %     .detections(d).attributes = struct (.alert_level: 'none'/'TA'/'RA')
 
     sensor_meas.sensor_id    = 6;
-    sensor_meas.source_uid   = 'onboard_tcas_6';
     sensor_meas.sensor_type  = 'tcas';
     sensor_meas.time         = t;
     sensor_meas.n_detections = 0;
@@ -85,7 +84,12 @@ function sensor_meas = tcas_sensor(ground_truth, ownship_state, tcas_params, t, 
             alert_level = 'TA';
         end
 
-        attrs = struct();
+        attrs = empty_recognition_attributes();
+        correctProb = getRecognitionCorrectProb(tcas_params, 0.65);
+        attrs.friendfoe = simulate_recognition_code( ...
+            ground_truth.target_info(i).affiliation, 2, correctProb);
+        attrs.interClass = simulate_recognition_code( ...
+            ground_truth.target_info(i).interClass, 1:3, correctProb);
         attrs.alert_level = alert_level;
         attrs.tau_estimate = tau;
         % 入侵告警类型码 (规范: 0无威胁/1交通TA/2决断RA/3接近飞机)
@@ -102,6 +106,7 @@ function sensor_meas = tcas_sensor(ground_truth, ownship_state, tcas_params, t, 
         else
             attrs.sl_level = 3;
         end
+        attrs = complete_recognition_attributes(attrs);
 
         det_count = det_count + 1;
         sensor_meas.detections(det_count).target_id_true = ground_truth.target_info(i).id;
@@ -116,4 +121,16 @@ function sensor_meas = tcas_sensor(ground_truth, ownship_state, tcas_params, t, 
 
     sensor_meas.n_detections = det_count;
 
+end
+
+function attrs = empty_recognition_attributes()
+    attrs = struct('rcs', [], 'type', [], 'friendfoe', [], ...
+        'military', [], 'interClass', []);
+end
+
+function correctProb = getRecognitionCorrectProb(params, defaultValue)
+    correctProb = defaultValue;
+    if isfield(params, 'recognition_correct_prob') && ~isempty(params.recognition_correct_prob)
+        correctProb = params.recognition_correct_prob;
+    end
 end

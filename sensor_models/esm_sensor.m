@@ -16,11 +16,10 @@ function sensor_meas = esm_sensor(ground_truth, ownship_state, esm_params, t, k)
 %   sensor_meas - struct
 %     .detections(d).meas_type = 'az_emitter'   (规范: 雷达告警仅方位)
 %     .detections(d).meas_value = az (rad, 标量)
-%     .detections(d).attributes = struct (freq, pri, pw, emitter_type,
-%                                 affiliation_code, target_type_code, model_name, confidence)
+%     .detections(d).attributes = struct (rcs, type, friendfoe, military, interClass,
+%                                 freq, pri, pw, emitter_type, model_name, confidence)
 
     sensor_meas.sensor_id    = 3;
-    sensor_meas.source_uid   = 'onboard_esm_3';
     sensor_meas.sensor_type  = 'esm';
     sensor_meas.time         = t;
     sensor_meas.n_detections = 0;
@@ -65,7 +64,7 @@ function sensor_meas = esm_sensor(ground_truth, ownship_state, esm_params, t, k)
 
         % 辐射源特征 (从真相数据获取并加噪)
         emitter_p = ground_truth.target_info(i).emitter_params;
-        attrs = struct();
+        attrs = empty_recognition_attributes();
         if isfield(emitter_p, 'freq')
             attrs.freq = emitter_p.freq * (1 + 0.001*randn()); % 频率加微小扰动
         end
@@ -79,36 +78,27 @@ function sensor_meas = esm_sensor(ground_truth, ownship_state, esm_params, t, k)
             attrs.emitter_type = emitter_p.emitter_type;
         end
 
-        % 先验可信度 (库内已知 vs 库外未知雷达)
-        conf_known   = 0.95; if isfield(esm_params, 'conf_known');   conf_known   = esm_params.conf_known;   end
-        conf_unknown = 0.70; if isfield(esm_params, 'conf_unknown'); conf_unknown = esm_params.conf_unknown; end
-        in_library = rand() < 0.7;   % 简化: 70% 辐射源在库
-        if in_library
-            attrs.confidence = conf_known;
-        else
-            attrs.confidence = conf_unknown;
-        end
+        correctProb = getRecognitionCorrectProb(esm_params, 0.70);
+        attrs.confidence = correctProb;
 
-        % 敌我属性上报 (规范: 0不明/1敌/2我/3友/4中立)
+        % 敌我属性上报 (v2规范: 0未知/1敌方/2我方/3友方)
         if ~isfield(esm_params, 'report_affiliation') || esm_params.report_affiliation
-            if in_library
-                attrs.affiliation_code = esm_affiliation_code(ground_truth.target_info(i).affiliation);
-            else
-                attrs.affiliation_code = 0;   % 库外: 不明
-            end
+            attrs.friendfoe = simulate_recognition_code( ...
+                ground_truth.target_info(i).affiliation, 1:3, correctProb);
         end
 
-        % 目标类型上报 (规范: 1飞机/2舰船/3巡航导弹/4其他)
+        % 目标类型上报 (v2规范: 1战斗机/2非战斗机/3导弹/4舰船/5其它/0未知)
         if ~isfield(esm_params, 'report_type_code') || esm_params.report_type_code
-            attrs.target_type_code = esm_type_code(ground_truth.target_info(i).type_code);
+            attrs.type = simulate_recognition_code( ...
+                ground_truth.target_info(i).type_code, 1:5, correctProb);
         end
+        attrs.military = simulate_recognition_code( ...
+            ground_truth.target_info(i).military, 1:2, correctProb);
+        attrs.interClass = simulate_recognition_code( ...
+            ground_truth.target_info(i).interClass, 1:3, correctProb);
 
-        % 型号上报 (库内有则上报)
-        if in_library
-            attrs.model_name = ground_truth.target_info(i).model_name;
-        else
-            attrs.model_name = '';
-        end
+        attrs.model_name = ground_truth.target_info(i).model_name;
+        attrs = complete_recognition_attributes(attrs);
 
         det_count = det_count + 1;
         sensor_meas.detections(det_count).target_id_true = ground_truth.target_info(i).id;
@@ -125,21 +115,14 @@ function sensor_meas = esm_sensor(ground_truth, ownship_state, esm_params, t, k)
 
 end
 
-function c = esm_affiliation_code(aff)
-% 内部敌我属性 → 雷达告警上报码 (0不明/1敌/2我/3友/4中立)
-    switch aff
-        case 1; c = 1;   % 敌方
-        case 2; c = 2;   % 我方
-        case 3; c = 4;   % 民航→中立
-        otherwise; c = 0;
-    end
+function attrs = empty_recognition_attributes()
+    attrs = struct('rcs', [], 'type', [], 'friendfoe', [], ...
+        'military', [], 'interClass', []);
 end
 
-function c = esm_type_code(type_code)
-% 内部类型编码 → 雷达告警上报码 (1飞机/2舰船/3巡航导弹/4其他)
-    switch type_code
-        case 4; c = 3;   % 巡航导弹
-        case {1,2,3,5,6,7,8}; c = 1;   % 各类飞机
-        otherwise; c = 4;
+function correctProb = getRecognitionCorrectProb(params, defaultValue)
+    correctProb = defaultValue;
+    if isfield(params, 'recognition_correct_prob') && ~isempty(params.recognition_correct_prob)
+        correctProb = params.recognition_correct_prob;
     end
 end

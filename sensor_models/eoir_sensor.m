@@ -18,7 +18,6 @@ function sensor_meas = eoir_sensor(ground_truth, ownship_state, eoir_params, t, 
 %     .detections(d).meas_value = [az, el] (rad)
 
     sensor_meas.sensor_id    = 2;
-    sensor_meas.source_uid   = 'onboard_eoir_2';
     sensor_meas.sensor_type  = 'eoir';
     sensor_meas.time         = t;
     sensor_meas.n_detections = 0;
@@ -79,18 +78,31 @@ function sensor_meas = eoir_sensor(ground_truth, ownship_state, eoir_params, t, 
         sensor_meas.detections(det_count).meas_value     = [az_meas, el_meas];
         sensor_meas.detections(det_count).meas_cov       = meas_cov;
         sensor_meas.detections(det_count).meas_type      = 'az_el';
-        % 光电告警上报类型 (规范: 0=不明, 1=导弹, 2=飞机)
-        attrs = struct();
+        % 光电告警上报类型和类间属性
+        attrs = empty_recognition_attributes();
         if ~isfield(eoir_params, 'report_type_code') || eoir_params.report_type_code
-            if ground_truth.target_info(i).type_code == 4
-                attrs.target_type_code = 1;   % 导弹
-            else
-                attrs.target_type_code = 2;   % 飞机
-            end
+            correctProb = getRecognitionCorrectProb(eoir_params, 0.75);
+            attrs.type = simulate_recognition_code( ...
+                ground_truth.target_info(i).type_code, 1:5, correctProb);
+            attrs.interClass = simulate_recognition_code( ...
+                ground_truth.target_info(i).interClass, 1:3, correctProb);
         end
+        attrs = complete_recognition_attributes(attrs);
         sensor_meas.detections(det_count).attributes     = attrs;
     end
 
     sensor_meas.n_detections = det_count;
 
+end
+
+function attrs = empty_recognition_attributes()
+    attrs = struct('rcs', [], 'type', [], 'friendfoe', [], ...
+        'military', [], 'interClass', []);
+end
+
+function correctProb = getRecognitionCorrectProb(params, defaultValue)
+    correctProb = defaultValue;
+    if isfield(params, 'recognition_correct_prob') && ~isempty(params.recognition_correct_prob)
+        correctProb = params.recognition_correct_prob;
+    end
 end

@@ -16,10 +16,10 @@ function sensor_meas = adsb_sensor(ground_truth, ownship_state, adsb_params, t, 
 %   sensor_meas - struct
 %     .detections(d).meas_type = 'pos_vel_alt'
 %     .detections(d).meas_value = [lat, lon, alt, vn, ve, vd] (deg,deg,m,m/s,m/s,m/s)
-%     .detections(d).attributes = struct (.icao_code, .callsign, .type_code_adsb)
+%     .detections(d).attributes = struct (.rcs, .type, .friendfoe, .military, .interClass,
+%                                         .icao_code, .callsign)
 
     sensor_meas.sensor_id    = 5;
-    sensor_meas.source_uid   = 'onboard_adsb_5';
     sensor_meas.sensor_type  = 'adsb';
     sensor_meas.time         = t;
     sensor_meas.n_detections = 0;
@@ -73,10 +73,9 @@ function sensor_meas = adsb_sensor(ground_truth, ownship_state, adsb_params, t, 
                          sigma_vel^2, sigma_vel^2, sigma_vel^2]);
 
         % ADS-B属性信息 (规范: 位置精度经NIC上报, 速度精度经NACv上报, S模式地址)
-        attrs = struct();
+        attrs = empty_recognition_attributes();
         attrs.icao_code      = ground_truth.target_info(i).icao_code;
         attrs.callsign       = ground_truth.target_info(i).callsign;
-        attrs.type_code_adsb = ground_truth.target_info(i).type_code;
         if isfield(adsb_params, 'nic');  attrs.nic  = adsb_params.nic;  end
         if isfield(adsb_params, 'nacv'); attrs.nacv = adsb_params.nacv; end
 
@@ -93,4 +92,9 @@ function sensor_meas = adsb_sensor(ground_truth, ownship_state, adsb_params, t, 
 
     sensor_meas.n_detections = det_count;
 
+end
+
+function attrs = empty_recognition_attributes()
+    attrs = struct('rcs', [], 'type', [], 'friendfoe', [], ...
+        'military', [], 'interClass', []);
 end
