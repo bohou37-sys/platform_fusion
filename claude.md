@@ -1126,3 +1126,33 @@ draw_anim_frame(anim_data, frame_idx)
 - 对外的每条 `track_master` 航迹新增 `sensor_batch_bindings` 结构体数组，元素包含 `sensor_id`、`sensor_name`、`sensor_batch_id`、`last_association_time`、`association_count`；其所属融合批号由外层 `track.id` 表示。体系级融合仅透传该字段，不改变体系级关联和滤波。
 - 综合识别用 `(sensor_id, sensor_batch_id)` 在本帧预处理量测中精确找到对应 `local_track_id` 的属性，并只将该类当前成功匹配的传感器报告写入识别历史；在线流程以融合航迹 `id` 作为识别批号，`target_id_true` 仅保留给离线评估，不参与属性匹配或历史写入。
 - 兼容原有已发布的 `sensor_attrs` 读取方式，并保留 EOIR、TCAS 的属性入口；新增 `test_sensor_batch_bindings` 覆盖公开字段、无真值映射查询和识别输出。
+
+## 47. 2026-08-25 融合评估结果窗口可重新打开
+
+- `simulation_gui` 的“运行与回放”页新增“查看评估”按钮。仅在完整融合链成功结束后启用，可重新打开本次已保存的 `results` 中的平台内航迹融合、体系级融合、综合识别、威胁评估、内存诊断和显示诊断页面。
+- 自动结果窗口改为主界面完成最终帧绘制后再创建，避免最后一帧绘图刷新将新窗口遮挡。`仅生成场景` 仍明确不产生融合、识别、威胁或内存评估数据，按钮保持禁用，防止将场景结果误当作算法评估。
+
+## 48. 2026-08-26 长时仿真收尾阶段与内存热点采样上限
+
+- 完整仿真的主循环到达 `n_steps` 后，还需离线汇总平台融合精度、体系融合/识别/威胁指标、识别准确率、内存诊断和最终显示数据；GUI 在这些阶段明确显示收尾状态，不再把“步骤 100%”误显示为全部工作已经完成。
+- 进程级内存采样、保留对象大小和各融合模块峰值继续覆盖全程。勾选“内存剖析”时，MATLAB 函数级 `profile -memory` 仅采样前 `function_profile_max_steps=1000` 步并在该时刻立即收集热点，避免 15000 步长时会话在最终 `profile('info')` 处长时间阻塞结果窗口和按钮复位。
+- 内存诊断页标注函数级热点的采样步数；该热点列表用于定位高分配函数，不再被误解为完整运行期间的逐函数内存总账。
+- 收尾阶段每个耗时统计任务开始前都会重新读取“停止”状态。用户在收尾状态下点击“停止”时，当前阶段结束后即退出，不产生不完整的评估窗口或结果文件。
+
+## 49. 2026-08-26 长时仿真历史内存收敛
+
+- `simulation_gui` 的 `results.*_history` 从逐帧保留完整运行态对象改为 `compact_runtime_v1` 快照：保留轨迹的 ID、时间、ECEF 状态、协方差、状态和离线真值关联字段；保留识别的发布结果、`recognition_v2` 与 `recognitionTruth_v2`；保留威胁发布字段、计时和内存诊断。识别的传感器证据/D-S 中间量、威胁中间量，以及 diagnostics 中重复的三类航迹不再写入历史。
+- 此变更不改变当前帧的融合、识别或威胁计算；完整 `ground_truth` 与 `sensor_meas_history` 仍保留，回放、轨迹绘制、RMSE、综合识别准确率、威胁汇总、计时和内存页继续使用历史中的必需字段。`results.history_storage='compact_runtime_v1'` 用于标识新结果结构。
+- `run_platform_fusion` 在平台分析未显式开启时不再让在线会话复制 GUI 已保存的全帧 `trackHistory/frameDiagnostics`；平台分析显式开启时仍保留其专属诊断历史，行为不变。
+- 新增 `evaluation/compact_runtime_history_frame.m` 和 `evaluation/tests/test_compact_runtime_history_frame.m`。该测试构造含大中间量的单帧，确认快照剔除冗余字段、离线指标与识别准确率接口仍可用，并输出 `TEST_COMPACT_RUNTIME_HISTORY_FRAME_OK`。
+- `collectRecognitionAccuracyFromIdentityHistory` 原先在每个识别样本上反复拼接结构体数组，长时运行约36万样本时出现 O(N^2) 复制，导致 GUI 长时间停在“正在汇总综合识别准确率”。现新增 `includeSamples` 参数：GUI 以 `false` 直接线性累计类型、敌我、军民和类间正确数，不再重复保存样本；原始逐帧 `recognition_v2/recognitionTruth_v2` 仍在 `fusion_identity_history`，默认 `true` 的三输出接口继续兼容离线调用。
+
+## 50. 2026-08-26 主窗口关闭语义
+
+- 点击主窗口 X 时，无论仿真、收尾统计或回放是否进行，界面都会立即销毁，并同时关闭已打开的融合评估窗口、停止回放 timer。运行中的计算链通过后续 `gui_is_alive()` 检测退出；单次不可中断模块调用仍会完成当前调用，但不再保留一个无法关闭的界面或要求用户用任务管理器结束 MATLAB。
+
+## 51. 2026-08-27 端到端耗时拆分
+
+- 完整仿真结果新增 `results.runtime_timing`，以不改变算法链的外层计时记录真相轨迹、初始视图、机载传感器、地面雷达、预处理、完整融合链、紧凑历史快照、实时点迹缓存、实时绘制、进度/GUI事件、离线指标/内存汇总和最终回放视图初始化的墙钟耗时。
+- “融合与评估结果”新增“耗时拆分”页，所有外层阶段展示秒数与占总运行时间的比例；平台融合、体系融合、综合识别、威胁评估继续作为“融合链总计”的内部明细展示，禁止与融合链总计重复相加。
+- 未归入上述阶段的 `drawnow`、内存采样、数组拼接及其他调度会明确归为“其他/未细分调度”，用于避免将端到端耗时误全部归因于绘制或算法。旧运行结果没有 `runtime_timing`，重新运行后才会出现该页签。

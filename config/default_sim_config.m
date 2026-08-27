@@ -54,11 +54,13 @@ function sim_config = default_sim_config()
     sim_config.verbose      = true;               % 是否输出详细日志
 
     % 内存诊断配置。进程级采样默认开启且每100帧一次，开销很小；函数级
-    % profile 会显著增加运行开销，只在 GUI 显式勾选时启用。
+    % profile 会显著增加运行开销，只在 GUI 显式勾选时启用。函数级热点
+    % 仅采样前1000步，避免长时仿真在收尾阶段因 profiler 汇总而长时间无响应。
     sim_config.memory_monitor = struct( ...
         'enabled', true, ...
         'sample_stride', 100, ...
-        'function_profile', false);
+        'function_profile', false, ...
+        'function_profile_max_steps', 1000);
 
     % 综合识别/威胁评估 v2 算法配置
     sim_config.recognition_v2 = recognition_v2_config();

@@ -82,6 +82,7 @@ function simulation_gui()
     app.h_esm_history_steps = [];
     app.h_platform_history_steps = [];
     app.h_system_history_steps = [];
+    app.h_show_eval_btn = [];
     app.live_view = [];
     app.live_metrics = live_metrics_init();
 
@@ -410,15 +411,19 @@ function simulation_gui()
     app.h_clear_btn.Layout.Row = 1; app.h_clear_btn.Layout.Column = 4;
     app.h_export_btn = uibutton(run_grid, 'Text', '导出结果', 'ButtonPushedFcn', @cb_export_results);
     app.h_export_btn.Layout.Row = 2; app.h_export_btn.Layout.Column = 1;
+    app.h_show_eval_btn = uibutton(run_grid, 'Text', '查看评估', ...
+        'ButtonPushedFcn', @cb_show_fusion_evaluation, 'Enable', 'off', ...
+        'Tooltip', '重新打开本次完整仿真的平台融合、体系融合、识别、威胁和内存分析结果');
+    app.h_show_eval_btn.Layout.Row = 2; app.h_show_eval_btn.Layout.Column = 2;
     btn_save_cfg = uibutton(run_grid, 'Text', '💾 保存配置', 'ButtonPushedFcn', @cb_save_config, 'FontColor', [0.0, 0.3, 0.6]);
     btn_save_cfg.Layout.Row = 3; btn_save_cfg.Layout.Column = [1 2];
     btn_load_cfg = uibutton(run_grid, 'Text', '📂 加载配置', 'ButtonPushedFcn', @cb_load_config, 'FontColor', [0.0, 0.3, 0.6]);
     btn_load_cfg.Layout.Row = 3; btn_load_cfg.Layout.Column = [3 4];
-    app.h_step_log = uicheckbox(run_grid, 'Text', '逐步输出到命令行', 'Value', false, ...
+    app.h_step_log = uicheckbox(run_grid, 'Text', '逐步日志', 'Value', false, ...
         'Tooltip', '每个仿真步输出检测数、模块输出和耗时；开启后会降低运行速度');
-    app.h_step_log.Layout.Row = 2; app.h_step_log.Layout.Column = [2 3];
+    app.h_step_log.Layout.Row = 2; app.h_step_log.Layout.Column = 3;
     app.h_memory_profile = uicheckbox(run_grid, 'Text', '内存剖析', 'Value', false, ...
-        'Tooltip', '启用 MATLAB 函数级内存剖析，结果显示在融合与评估结果的“内存诊断”页；会增加运行时间和内存，仅用于定位问题');
+        'Tooltip', '启用 MATLAB 函数级内存热点采样（最多前1000步）；完整运行的进程级内存和模块峰值始终保留');
     app.h_memory_profile.Layout.Row = 2; app.h_memory_profile.Layout.Column = 4;
 
     % ----- 回放控制 -----
@@ -642,7 +647,8 @@ function simulation_gui()
     % =====================================================================
 
     function cb_close(~, ~) %#ok<DEFNU>
-        % 运行时先请求停止，主循环完成当前步后安全销毁窗口。
+        % X 必须立即移除界面；计算链在当前不可中断调用返回后通过
+        % gui_is_alive() 退出，不能要求用户再用任务管理器结束 MATLAB。
         if ~gui_is_alive()
             return;
         end
@@ -651,9 +657,12 @@ function simulation_gui()
             app_close.sim_running = false;
             app_close.close_requested = true;
             set(fig, 'UserData', app_close);
-            return;
         end
         cb_playback_stop_timer();
+        if isfield(app_close, 'h_eval_fig') && ~isempty(app_close.h_eval_fig) && ...
+                isvalid(app_close.h_eval_fig)
+            delete(app_close.h_eval_fig);
+        end
         delete(fig);
     end
 
@@ -1075,15 +1084,18 @@ function simulation_gui()
         app.close_requested = false;
         set(app.h_run_btn, 'Enable', 'off');
         set(app.h_scene_only_btn, 'Enable', 'off');
+        set(app.h_show_eval_btn, 'Enable', 'off');
         set(app.h_stop_btn, 'Enable', 'on');
         app = open_run_progress_dialog(app);
         set(fig, 'UserData', app);
         run_timer = tic;
+        runtime_timing = runtime_timing_init();
         window_closed = false;
         stopped_by_user = false;
         memory_monitor = memory_monitor_init(sim_config.memory_monitor);
         function_memory_profile = memory_function_profile('start', ...
             sim_config.memory_monitor.function_profile);
+        function_memory_report = [];
 
         try
             % ===== 1. 生成真相轨迹 =====
@@ -1092,7 +1104,9 @@ function simulation_gui()
                     numel(app.targets), sim_config.n_steps))
                 return;
             end
+            stage_timer = tic;
             ground_truth = run_ground_truth(ownship, app.targets, sim_config);
+            runtime_timing.ground_truth_s = toc(stage_timer);
             sim_config.ground_truth_ref = ground_truth;
             memory_monitor = memory_monitor_sample(memory_monitor, ...
                 '真相轨迹生成', 0, 0);
@@ -1100,6 +1114,7 @@ function simulation_gui()
 
             % 显示层在主循环前完成初始化。真相和融合仍按每个仿真步计算，
             % 仅绘图按用户设置的频率和尾迹窗口限流。
+            stage_timer = tic;
             app = get(fig, 'UserData');
             app.anim_data = animate_trajectories(app.h_axes3d, app.h_axes2d, ...
                 ground_truth, sim_config);
@@ -1112,9 +1127,17 @@ function simulation_gui()
             set(fig, 'UserData', app);
             draw_anim_frame(app.anim_data, 1);
             drawnow;
+            runtime_timing.initial_visualization_s = toc(stage_timer);
 
             % ===== 2. 仿真主循环 =====
             n_steps = sim_config.n_steps;
+            function_profile_max_steps = 1000;
+            if isfield(sim_config.memory_monitor, 'function_profile_max_steps') && ...
+                    isfinite(sim_config.memory_monitor.function_profile_max_steps)
+                function_profile_max_steps = max(1, round( ...
+                    sim_config.memory_monitor.function_profile_max_steps));
+            end
+            function_profile_max_steps = min(n_steps, function_profile_max_steps);
             results = struct();
             results.sensor_meas_history = cell(n_steps, 1);
             results.ground_radar_meas_history = cell(n_steps, 1);
@@ -1129,6 +1152,7 @@ function simulation_gui()
                 results.run_mode = 'full_pipeline';
             end
             results.fusion_skipped = scene_only;
+            results.history_storage = 'compact_runtime_v1';
             memory_monitor = memory_monitor_sample(memory_monitor, ...
                 '结果历史预分配', 0, 0);
             memory_monitor_save_checkpoint(memory_monitor, sim_config.results_dir);
@@ -1169,14 +1193,18 @@ function simulation_gui()
                 ownship_state.step     = k;
 
                 % 传感器仿真 (机载)
+                stage_timer = tic;
                 all_sensor_meas = run_sensor_models(ground_truth, ownship_state, sensor_config, t, k);
+                runtime_timing.onboard_sensor_s = runtime_timing.onboard_sensor_s + toc(stage_timer);
                 if sample_memory
                     memory_monitor = memory_monitor_sample(memory_monitor, ...
                         '机载传感器', k, t);
                 end
 
                 % 地面固定雷达
+                stage_timer = tic;
                 ground_meas = run_ground_radar_models(ground_truth, sim_config, t, k);
+                runtime_timing.ground_radar_s = runtime_timing.ground_radar_s + toc(stage_timer);
                 results.ground_radar_meas_history{k} = ground_meas;
                 if sample_memory
                     memory_monitor = memory_monitor_sample(memory_monitor, ...
@@ -1200,18 +1228,30 @@ function simulation_gui()
                         k, n_steps, 100 * k / n_steps, t, n_det, toc(run_timer));
                 else
                     % 第3层 数据预处理和第4层完整融合链
+                    stage_timer = tic;
                     preprocessed = run_preprocessing(all_sensor_meas, ownship_state, sim_config);
+                    runtime_timing.preprocessing_s = runtime_timing.preprocessing_s + toc(stage_timer);
                     if sample_memory
                         memory_monitor = memory_monitor_sample(memory_monitor, ...
                             '预处理', k, t);
                     end
+                    stage_timer = tic;
                     [tracks, identity, threat, diagnostics] = run_fusion(preprocessed, sim_config);
+                    runtime_timing.fusion_pipeline_s = runtime_timing.fusion_pipeline_s + toc(stage_timer);
                     sim_config.reset_tracks = false;  % 仅首步重置, 后续保持状态
-                    results.fusion_tracks_history{k} = tracks;
-                    results.platform_tracks_history{k} = diagnostics.platform_tracks;
-                    results.fusion_identity_history{k} = identity;
-                    results.fusion_threat_history{k} = threat;
-                    results.fusion_diagnostics_history{k} = diagnostics;
+                    % 长时运行只保存回放、评估和结果窗口需要的字段。识别/威胁
+                    % 的完整中间量仅服务当前帧，不再随 results 持续累积。
+                    stage_timer = tic;
+                    [history_system_tracks, history_platform_tracks, ...
+                        history_identity, history_threat, history_diagnostics] = ...
+                        compact_runtime_history_frame(tracks, ...
+                        diagnostics.platform_tracks, identity, threat, diagnostics);
+                    runtime_timing.history_snapshot_s = runtime_timing.history_snapshot_s + toc(stage_timer);
+                    results.fusion_tracks_history{k} = history_system_tracks;
+                    results.platform_tracks_history{k} = history_platform_tracks;
+                    results.fusion_identity_history{k} = history_identity;
+                    results.fusion_threat_history{k} = history_threat;
+                    results.fusion_diagnostics_history{k} = history_diagnostics;
                     live_platform_tracks = diagnostics.platform_tracks;
                     live_system_tracks = tracks;
                     live_identity = identity;
@@ -1243,20 +1283,40 @@ function simulation_gui()
                 end
                 % 每步提取四类点迹的轻量坐标缓存。绘制可按较低频率进行，
                 % 但“最近N步”始终以仿真步为单位，不受界面刷新率影响。
+                stage_timer = tic;
                 app = capture_live_point_history(app, sim_config, ownship_state, ...
                     all_sensor_meas, live_platform_tracks, live_system_tracks, ...
                     live_identity, k);
+                runtime_timing.live_cache_s = runtime_timing.live_cache_s + toc(stage_timer);
                 set(fig, 'UserData', app);
                 live_frame_drawn = false;
                 if live_display_due(app, k, n_steps, sim_config.dt)
+                    stage_timer = tic;
                     [app, live_frame_drawn] = update_live_situation_view(app, ...
                         sim_config, ownship_state, all_sensor_meas, ...
                         live_platform_tracks, live_system_tracks, live_identity, k);
+                    runtime_timing.live_render_s = runtime_timing.live_render_s + toc(stage_timer);
                     set(fig, 'UserData', app);
                 end
-                if ~set_run_progress(app, k / n_steps, progress_text, live_frame_drawn)
+                stage_timer = tic;
+                progress_alive = set_run_progress(app, k / n_steps, progress_text, live_frame_drawn);
+                runtime_timing.progress_ui_s = runtime_timing.progress_ui_s + toc(stage_timer);
+                if ~progress_alive
                     window_closed = true;
                     break;
+                end
+
+                % 函数级 profiler 的完整长时会话会在 profile('info') 时产生很长
+                % 的收尾阻塞；热点定位采样前若干步已足够，完整内存趋势仍持续记录。
+                if isempty(function_memory_report) && isstruct(function_memory_profile) && ...
+                        isfield(function_memory_profile, 'enabled') && ...
+                        function_memory_profile.enabled && k >= function_profile_max_steps
+                    app = get(fig, 'UserData');
+                    set_run_progress(app, k / n_steps, sprintf( ...
+                        '正在汇总函数级内存热点（前%d步采样）...', function_profile_max_steps), false);
+                    function_memory_report = memory_function_profile('stop', function_memory_profile);
+                    function_memory_profile = struct('enabled', false, ...
+                        'reason', '函数级内存热点已完成限定步数采样', 'entries', []);
                 end
             end
 
@@ -1273,6 +1333,7 @@ function simulation_gui()
             close_run_progress_dialog(app);
 
             % 保存结果
+            stage_timer = tic;
             results.ground_truth = ground_truth;
             results.sim_config   = sim_config;
             results.ownship      = ownship;  % 保存本机信息 (包含传感器列表)
@@ -1280,16 +1341,45 @@ function simulation_gui()
                 results.fusion_metrics = [];
                 results.pipeline_metrics = [];
             else
+                set_run_progress(app, 1, '仿真步已完成，正在汇总航迹融合精度...', false);
+                if stop_requested()
+                    memory_function_profile('stop', function_memory_profile);
+                    finish_stopped_run(get(fig, 'UserData'));
+                    return;
+                end
                 results.fusion_metrics = compute_fusion_metrics(ground_truth, results.fusion_tracks_history, sim_config);
+                set_run_progress(app, 1, '正在汇总体系融合、识别和威胁评估结果...', false);
+                if stop_requested()
+                    memory_function_profile('stop', function_memory_profile);
+                    finish_stopped_run(get(fig, 'UserData'));
+                    return;
+                end
                 results.pipeline_metrics = compute_pipeline_metrics(ground_truth, results);
             end
+            set_run_progress(app, 1, '正在汇总综合识别准确率...', false);
+            if stop_requested()
+                memory_function_profile('stop', function_memory_profile);
+                finish_stopped_run(get(fig, 'UserData'));
+                return;
+            end
+            % 历史中已保留逐帧识别结果；GUI结果页只需准确率，避免汇总阶段
+            % 再复制数十万条 recognition_v2/recognitionTruth_v2 结构体样本。
             [results.recognitionResults_v2, results.recognitionTruth_v2, ...
                 results.recognitionAccuracy_v2] = ...
-                collectRecognitionAccuracyFromIdentityHistory(results.fusion_identity_history);
+                collectRecognitionAccuracyFromIdentityHistory( ...
+                results.fusion_identity_history, false);
             memory_monitor = memory_monitor_sample(memory_monitor, ...
                 '性能指标计算', n_steps, sim_config.t_total);
-            function_memory_profile = memory_function_profile('stop', ...
-                function_memory_profile);
+            if isempty(function_memory_report)
+                set_run_progress(app, 1, '正在整理内存诊断结果...', false);
+                if stop_requested()
+                    memory_function_profile('stop', function_memory_profile);
+                    finish_stopped_run(get(fig, 'UserData'));
+                    return;
+                end
+                function_memory_report = memory_function_profile('stop', ...
+                    function_memory_profile);
+            end
             memory_named_values = struct( ...
                 'ground_truth', ground_truth, ...
                 'sensor_meas_history', results.sensor_meas_history, ...
@@ -1301,7 +1391,8 @@ function simulation_gui()
                 'fusion_diagnostics_history', results.fusion_diagnostics_history);
             results.memory_profile = memory_monitor_finalize(memory_monitor, ...
                 memory_named_values, results.fusion_diagnostics_history, ...
-                function_memory_profile);
+                function_memory_report);
+            results.memory_profile.function_profile_max_steps = function_profile_max_steps;
             app = get(fig, 'UserData');
             final_live_config = live_display_config(app, sim_config.dt);
             app.live_metrics.enabled = final_live_config.enabled;
@@ -1310,17 +1401,13 @@ function simulation_gui()
             app.live_metrics.refresh_stride = final_live_config.refresh_stride;
             results.display_diagnostics = live_metrics_finalize(app.live_metrics, ...
                 sim_config, final_live_config);
+            runtime_timing.offline_metrics_s = toc(stage_timer);
             print_memory_profile_summary(results.memory_profile);
             app.results = results;
             set(fig, 'UserData', app);
 
-            % 显示融合评估窗口
-            if ~scene_only
-                app = show_fusion_evaluation(app, results);
-            end
-            set(fig, 'UserData', app);
-
             % 统计传感器检测总数
+            stage_timer = tic;
             total_detections = 0;
             for k = 1:length(results.sensor_meas_history)
                 if ~isempty(results.sensor_meas_history{k})
@@ -1374,6 +1461,12 @@ function simulation_gui()
             % 轨迹图层开关通过 figure.UserData 读取动画句柄；必须在动画
             % 初始化后立即回写，避免回调继续拿到仿真前的空 anim_data。
             set(fig, 'UserData', app);
+            runtime_timing.final_visualization_s = toc(stage_timer);
+            runtime_timing.total_s = toc(run_timer);
+            runtime_timing.other_s = runtime_timing_other_s(runtime_timing);
+            results.runtime_timing = runtime_timing;
+            app.results = results;
+            set(fig, 'UserData', app);
 
             if scene_only
                 set_run_progress(app, 1, sprintf([ ...
@@ -1384,6 +1477,18 @@ function simulation_gui()
                 set_run_progress(app, 1, ...
                     sprintf('仿真完成! %.0fs, %d步, %d目标, 传感器检测数=%d | 可用回放控制重播', ...
                     t_total, n_steps, ground_truth.n_targets, total_detections));
+
+                % 结果窗口放在主界面最终绘制后创建，避免被最后一帧刷新遮挡。
+                set(app.h_show_eval_btn, 'Enable', 'on');
+                try
+                    app = show_fusion_evaluation(app, results);
+                catch evaluation_error
+                    warning('simulation_gui:EvaluationWindow', ...
+                        '融合与评估结果窗口未能自动打开：%s', evaluation_error.message);
+                    set_run_progress(app, 1, ...
+                        '仿真完成，评估窗口未自动显示；可点击“查看评估”重新打开。');
+                end
+                set(fig, 'UserData', app);
             end
 
         catch me
@@ -2129,6 +2234,15 @@ function simulation_gui()
         alive = gui_is_alive();
     end
 
+    function requested = stop_requested()
+        requested = false;
+        if ~gui_is_alive()
+            return;
+        end
+        current_app = get(fig, 'UserData');
+        requested = isfield(current_app, 'sim_running') && ~current_app.sim_running;
+    end
+
     function count = sensor_detection_count(sensor_meas)
         count = 0;
         if isempty(sensor_meas)
@@ -2213,6 +2327,27 @@ function simulation_gui()
         ylabel(app.h_axes2d, '北向 N (m)');
     set(app.h_progress, 'Text', '图形已清除.');
         set(fig, 'UserData', app);
+    end
+
+    function cb_show_fusion_evaluation(~, ~)
+        if ~gui_is_alive()
+            return;
+        end
+
+        app = get(fig, 'UserData');
+        if isempty(app.results) || ~isfield(app.results, 'pipeline_metrics') || ...
+                isempty(app.results.pipeline_metrics)
+            uialert(fig, ['当前没有完整融合链结果。请使用“运行仿真”完成一次完整流程；' ...
+                '“仅生成场景”不会生成航迹融合、识别、威胁和内存分析。'], '暂无评估结果');
+            return;
+        end
+
+        try
+            app = show_fusion_evaluation(app, app.results);
+            set(fig, 'UserData', app);
+        catch me
+            uialert(fig, sprintf('无法打开融合与评估结果窗口：%s', me.message), '打开评估失败');
+        end
     end
 
     function cb_export_results(~, ~)
@@ -3404,7 +3539,7 @@ function simulation_gui()
         metrics = results.pipeline_metrics;
         recognitionAccuracy = field_or(results, 'recognitionAccuracy_v2', []);
         summary_text = sprintf(['平台RMSE: %s m | 体系RMSE: %s m | ' ...
-            '类型识别准确率: %s | 威胁输出: %d | 总耗时均值: %s ms'], ...
+            '类型识别准确率: %s | 威胁输出: %d | 融合链均值: %s ms'], ...
             metric_text(metrics.platform_fusion.position_rmse_m, '%.1f'), ...
             metric_text(metrics.system_fusion.position_rmse_m, '%.1f'), ...
             metric_text(recognition_accuracy_pct(recognitionAccuracy, 'type'), '%.1f%%'), ...
@@ -3427,6 +3562,10 @@ function simulation_gui()
         lastThreatStats = last_frame_threat_stats(field_or(results, 'fusion_threat_history', {}));
         add_stage_tab(tabs, '威胁评估', threat_metric_rows( ...
             lastThreatStats, metrics.timing.threat_s));
+        if isfield(results, 'runtime_timing') && isstruct(results.runtime_timing)
+            add_stage_tab(tabs, '耗时拆分', runtime_timing_rows( ...
+                results.runtime_timing, metrics.timing));
+        end
         if isfield(results, 'memory_profile') && isstruct(results.memory_profile)
             add_stage_tab(tabs, '内存诊断', memory_metric_rows(results.memory_profile));
         end
@@ -3589,6 +3728,90 @@ function simulation_gui()
             '最大绘制耗时 (ms)', metric_text(field_or(report, 'max_render_ms', NaN), '%.2f')};
     end
 
+    function timing = runtime_timing_init()
+        % 外层阶段计时不改变处理链，只用于解释整次GUI运行的墙钟耗时。
+        timing = struct( ...
+            'ground_truth_s', 0, ...
+            'initial_visualization_s', 0, ...
+            'onboard_sensor_s', 0, ...
+            'ground_radar_s', 0, ...
+            'preprocessing_s', 0, ...
+            'fusion_pipeline_s', 0, ...
+            'history_snapshot_s', 0, ...
+            'live_cache_s', 0, ...
+            'live_render_s', 0, ...
+            'progress_ui_s', 0, ...
+            'offline_metrics_s', 0, ...
+            'final_visualization_s', 0, ...
+            'other_s', 0, ...
+            'total_s', 0);
+    end
+
+    function other_s = runtime_timing_other_s(timing)
+        accounted_s = field_or(timing, 'ground_truth_s', 0) + ...
+            field_or(timing, 'initial_visualization_s', 0) + ...
+            field_or(timing, 'onboard_sensor_s', 0) + ...
+            field_or(timing, 'ground_radar_s', 0) + ...
+            field_or(timing, 'preprocessing_s', 0) + ...
+            field_or(timing, 'fusion_pipeline_s', 0) + ...
+            field_or(timing, 'history_snapshot_s', 0) + ...
+            field_or(timing, 'live_cache_s', 0) + ...
+            field_or(timing, 'live_render_s', 0) + ...
+            field_or(timing, 'progress_ui_s', 0) + ...
+            field_or(timing, 'offline_metrics_s', 0) + ...
+            field_or(timing, 'final_visualization_s', 0);
+        other_s = max(0, field_or(timing, 'total_s', 0) - accounted_s);
+    end
+
+    function rows = runtime_timing_rows(runtime_timing, module_timing)
+        total_s = field_or(runtime_timing, 'total_s', NaN);
+        rows = { ...
+            '说明', '阶段项互不重叠；融合模块子项属于“融合链”内部明细，不能重复累加。'; ...
+            '本次运行总耗时', runtime_timing_value_text(total_s, total_s); ...
+            '真相轨迹生成', runtime_timing_value_text(field_or(runtime_timing, 'ground_truth_s', NaN), total_s); ...
+            '初始态势视图', runtime_timing_value_text(field_or(runtime_timing, 'initial_visualization_s', NaN), total_s); ...
+            '机载传感器仿真', runtime_timing_value_text(field_or(runtime_timing, 'onboard_sensor_s', NaN), total_s); ...
+            '地面雷达仿真', runtime_timing_value_text(field_or(runtime_timing, 'ground_radar_s', NaN), total_s); ...
+            '量测预处理', runtime_timing_value_text(field_or(runtime_timing, 'preprocessing_s', NaN), total_s); ...
+            '融合链总计', runtime_timing_value_text(field_or(runtime_timing, 'fusion_pipeline_s', NaN), total_s); ...
+            '  平台融合（融合链内部）', runtime_timing_value_text(module_timing_total_s(module_timing, 'platform_s'), total_s); ...
+            '  体系融合（融合链内部）', runtime_timing_value_text(module_timing_total_s(module_timing, 'system_s'), total_s); ...
+            '  综合识别（融合链内部）', runtime_timing_value_text(module_timing_total_s(module_timing, 'identification_s'), total_s); ...
+            '  威胁评估（融合链内部）', runtime_timing_value_text(module_timing_total_s(module_timing, 'threat_s'), total_s); ...
+            '紧凑历史快照', runtime_timing_value_text(field_or(runtime_timing, 'history_snapshot_s', NaN), total_s); ...
+            '实时点迹缓存', runtime_timing_value_text(field_or(runtime_timing, 'live_cache_s', NaN), total_s); ...
+            '实时视图绘制', runtime_timing_value_text(field_or(runtime_timing, 'live_render_s', NaN), total_s); ...
+            '进度条与GUI事件', runtime_timing_value_text(field_or(runtime_timing, 'progress_ui_s', NaN), total_s); ...
+            '离线指标与内存汇总', runtime_timing_value_text(field_or(runtime_timing, 'offline_metrics_s', NaN), total_s); ...
+            '最终回放视图初始化', runtime_timing_value_text(field_or(runtime_timing, 'final_visualization_s', NaN), total_s); ...
+            '其他/未细分调度', runtime_timing_value_text(field_or(runtime_timing, 'other_s', NaN), total_s)};
+    end
+
+    function total_s = module_timing_total_s(module_timing, field_name)
+        total_s = NaN;
+        if ~isstruct(module_timing) || ~isfield(module_timing, field_name)
+            return;
+        end
+        item = module_timing.(field_name);
+        calls = field_or(item, 'calls', NaN);
+        mean_ms = field_or(item, 'mean_ms', NaN);
+        if isfinite(calls) && isfinite(mean_ms)
+            total_s = calls * mean_ms / 1000;
+        end
+    end
+
+    function text_value = runtime_timing_value_text(value_s, total_s)
+        if ~isfinite(value_s)
+            text_value = '-';
+            return;
+        end
+        if ~isfinite(total_s) || total_s <= 0
+            text_value = sprintf('%.2f s', value_s);
+            return;
+        end
+        text_value = sprintf('%.2f s (%.1f%%)', value_s, 100 * value_s / total_s);
+    end
+
     function text_value = logical_text(value)
         text_value = '否';
         if logical(value)
@@ -3624,7 +3847,10 @@ function simulation_gui()
 
         function_profile = field_or(report, 'function_profile', struct());
         if isfield(function_profile, 'enabled') && function_profile.enabled
-            rows(end + 1, :) = {'函数级内存剖析', '已启用；以下为 PeakMem/累计分配最大的函数'}; %#ok<AGROW>
+            max_steps = field_or(report, 'function_profile_max_steps', NaN);
+            rows(end + 1, :) = {'函数级内存剖析', sprintf( ...
+                '已启用；热点仅采样前%s步，以下为 PeakMem/累计分配最大的函数', ...
+                metric_text(max_steps, '%.0f'))}; %#ok<AGROW>
             entries = field_or(function_profile, 'entries', []);
             for idx = 1:min(10, numel(entries))
                 rows(end + 1, :) = {sprintf('函数热点 #%d: %s', idx, entries(idx).function_name), ...

@@ -40,8 +40,12 @@ need_reset = isempty(platform_session) || frame_index <= 1 || ...
     ~strcmp(platform_session_key, current_key) || ...
     current_time < platform_session.lastTime - 1e-9;
 if need_reset
+    % GUI 已维护回放和离线评估用的结果历史。在线会话默认不再复制
+    % 全帧 track/frameInfo；用户显式启用的平台分析仍保留其专属诊断历史。
+    analysis_settings = platform_fusion_analysis_settings();
     options = joint_fusion_options(struct( ...
-        'storeHistory', true, 'platformAnalysisOwner', true));
+        'storeHistory', logical(analysis_settings.enabled), ...
+        'platformAnalysisOwner', true));
     platform_session = init_track_master_online(sim_config, options);
     platform_session_key = current_key;
     truth_vote_track_id = zeros(1, 0);
