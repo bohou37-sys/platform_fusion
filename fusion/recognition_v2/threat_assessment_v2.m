@@ -70,10 +70,12 @@ function [threatResult, threatIntermediate] = threat_assessment_v2(recognitionRe
 
     F_vector = calculate_threat_vector(utility);
 
-    finalScore = max(F_vector);
+    finalScore = F_vector(1);
     threatLevel = classifyThreatLevel(finalScore);
 
     if isADIOwnTarget(sensorData)
+        F_vector = zeros(size(F_vector));
+        finalScore = 0;
         threatLevel = '无威胁';
     end
 
