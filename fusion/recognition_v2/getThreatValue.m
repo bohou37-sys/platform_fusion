@@ -6,7 +6,7 @@ function value = getThreatValue(label, labelList, valueList, confidence)
 %   utility = 0.5 + confidence * (quantizedValue - 0.5)
 
     if isempty(label)
-        value = 0;
+        value = 0.5;
         return;
     end
 

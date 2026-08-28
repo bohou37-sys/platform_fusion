@@ -40,7 +40,7 @@ function threat = run_threat_assessment(system_tracks, identity, ownship_state, 
         threat(i).tau_s = range_m / max(1, closing_rate);
 
         [sensorData, ~, threatConfig] = build_recognition_input_v2( ...
-            track, struct(), sim_config, ownship_state);
+            track, sim_config, ownship_state);
         rec = recognition_from_identity(identity, i);
         recConf = recognition_conf_from_identity(identity, i);
 
