@@ -42,10 +42,15 @@ function simulation_gui()
     app.motion_models = {'CV', 'CA', 'CT'};
     app.motion_labels = {'CV (匀速)', 'CA (匀加速)', 'CT (协调转弯)'};
 
-    % 目标类型
-    app.type_codes  = [1, 2, 3, 4, 5, 0];
-    app.type_labels = {'战斗机(1)', '非战斗机(2)', '导弹(3)', ...
-                       '舰船(4)', '其它(5)', '未知(0)'};
+    % 目标类型。型号只定义物理参数，所有对外类型均以该统一目录为准。
+    type_catalog = target_type_catalog();
+    app.type_codes = [[type_catalog.code], 0];
+    app.type_labels = cell(1, numel(app.type_codes));
+    for ii = 1:numel(type_catalog)
+        app.type_labels{ii} = sprintf('%s(%d)', ...
+            type_catalog(ii).name_cn, type_catalog(ii).code);
+    end
+    app.type_labels{end} = '未知(0)';
 
     % 敌我
     app.affil_codes  = [0, 1, 2, 3];
@@ -3171,8 +3176,15 @@ function simulation_gui()
             t = app_data.targets(ti);
             affil_str = {'未知','敌方','我方','友方'};
             a_str = affil_str{t.affiliation + 1};
+            type_catalog = target_type_catalog();
+            type_idx = find([type_catalog.code] == t.type_code, 1);
+            if isempty(type_idx)
+                type_name = '未知';
+            else
+                type_name = type_catalog(type_idx).name_cn;
+            end
             items{end+1} = sprintf('[%d] %s | %s | %s | Alt=%.0fm', ...
-                t.id, t.model_name, t.type_name_en, a_str, t.pos_lla(3)); %#ok<AGROW>
+                t.id, type_name, a_str, t.pos_lla(3)); %#ok<AGROW>
         end
 
         % 更新列表项

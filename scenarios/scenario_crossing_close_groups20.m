@@ -8,7 +8,7 @@ function [ownship, targets, sensor_config] = scenario_crossing_close_groups20(si
 %   - 组内横向/纵向航路间隔默认300m，可在300~1000m范围内配置；
 %   - 两组交叉采用150m横向错位，实际最小距离不低于
 %     sim_config.scenario.min_approach_distance（默认20m），不会重合；
-%   - 类型总数为民航12、战斗机2、直升机2、导弹2、运输机1、预警机1；
+%   - 对外类型统计为非战斗机16、战斗机2、导弹2；
 %     全部20个目标固定为10敌/10我。
 
     if nargin < 2

@@ -1,18 +1,18 @@
 function profiles = scenario_target_profiles()
 % SCENARIO_TARGET_PROFILES 随机场景各目标类型的默认属性档案
 %
-% 依据《仿真场景设置v2》, 随机场景包含 6 类目标:
-%   民航机 / 战斗机 / 直升飞机 / 导弹 / 运输机 / 预警机
+% 物理参数档案可使用不同代表型号，但对外目标类型只允许五类：
+%   战斗机 / 非战斗机 / 导弹 / 舰船 / 其它。
 % 高度/速度/RCS 范围取自 v2 文档表 (速度由 km/h 换算为 m/s; 单值RCS取定值)。
 % 所有数值仍为可在 GUI "场景配置" 中修改的默认值。
 %
 % 输出:
 %   profiles - struct数组, 每个元素描述一个场景目标类型:
-%     .key          - 英文标识 (civil/fighter/helicopter/missile/transport/awacs)
+%     .key          - 内部物理参数档案标识；不是对外目标类型
 %     .name_cn      - 中文名
 %     .type_code    - 目标类型编码 (见 create_target / target_database)
 %     .model_name   - 代表型号 (用于 RCS/物理参数引用)
-%     .ratio        - 生成比例 (文档: 民航:战斗:直升:导弹:运输:预警 = 6:1:1:1:0.5:0.5)
+%     .ratio        - 生成比例（同一类型可有多个物理参数档案）
 %     .alt_range    - [最低, 最高] 飞行高度 (m)
 %     .speed_range  - [最低, 最高] 速度 (m/s)
 %     .rcs_range    - [最小, 最大] RCS (m^2)
@@ -25,10 +25,10 @@ function profiles = scenario_target_profiles()
 
     idx = 0;
 
-    % ----- 民航机 -----
+    % ----- 非战斗机物理档案（B737） -----
     idx = idx + 1;
     profiles(idx).key         = 'civil';
-    profiles(idx).name_cn     = '民航机';
+    profiles(idx).name_cn     = '非战斗机';
     profiles(idx).type_code   = 2;
     profiles(idx).military    = 2;
     profiles(idx).interClass  = 1;
@@ -59,10 +59,10 @@ function profiles = scenario_target_profiles()
     profiles(idx).has_adi     = true;           % 友军时机载 ADI-out
     profiles(idx).is_emitter  = true;           % 机载火控雷达
 
-    % ----- 直升飞机 -----
+    % ----- 非战斗机物理档案（AH-64） -----
     idx = idx + 1;
     profiles(idx).key         = 'helicopter';
-    profiles(idx).name_cn     = '直升飞机';
+    profiles(idx).name_cn     = '非战斗机';
     profiles(idx).type_code   = 2;
     profiles(idx).military    = 1;
     profiles(idx).interClass  = 1;
@@ -93,10 +93,10 @@ function profiles = scenario_target_profiles()
     profiles(idx).has_adi     = false;
     profiles(idx).is_emitter  = false;
 
-    % ----- 运输机 -----
+    % ----- 非战斗机物理档案（Y-20） -----
     idx = idx + 1;
     profiles(idx).key         = 'transport';
-    profiles(idx).name_cn     = '运输机';
+    profiles(idx).name_cn     = '非战斗机';
     profiles(idx).type_code   = 2;
     profiles(idx).military    = 1;
     profiles(idx).interClass  = 1;
@@ -110,10 +110,10 @@ function profiles = scenario_target_profiles()
     profiles(idx).has_adi     = true;
     profiles(idx).is_emitter  = false;
 
-    % ----- 预警机 -----
+    % ----- 非战斗机物理档案（KJ-2000） -----
     idx = idx + 1;
     profiles(idx).key         = 'awacs';
-    profiles(idx).name_cn     = '预警机';
+    profiles(idx).name_cn     = '非战斗机';
     profiles(idx).type_code   = 2;
     profiles(idx).military    = 1;
     profiles(idx).interClass  = 1;

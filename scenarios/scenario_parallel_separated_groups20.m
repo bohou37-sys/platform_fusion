@@ -5,7 +5,7 @@ function [ownship, targets, sensor_config] = scenario_parallel_separated_groups2
 %   - 每个目标使用独立的平行航路，标称横向间隔20m；
 %   - 实际横向间隔在配置值上增加2%%余量，保证ECEF实际距离不低于
 %     min_track_separation_m 和 min_approach_distance；
-%   - 类型总数为民航12、战斗机2、直升机2、导弹2、运输机1、预警机1；
+%   - 对外类型统计为非战斗机16、战斗机2、导弹2；
 %   - 全部20个目标的敌我属性固定为10敌/10我。
 
     if nargin < 2
