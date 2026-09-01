@@ -7,6 +7,7 @@ function test_target_type_taxonomy()
 
     db = target_database();
     assert(all(ismember([db.type_code], 1:5)));
+    assert_target_database_type_mapping(db);
 
     for idx = 1:numel(catalog)
         target = create_target(idx, catalog(idx).code, 0, ...
@@ -19,6 +20,7 @@ function test_target_type_taxonomy()
     assert(~any(ismember({profiles.name_cn}, {'民航机', '直升飞机', '运输机', '预警机'})));
 
     sim_config = default_sim_config();
+    assert(~isfield(sim_config.scenario, 'range_resolution'));
     sim_config.scenario.n_targets = 20;
     rng(42);
     [~, random_targets] = scenario_random_airspace(sim_config, ...
@@ -36,6 +38,15 @@ function test_target_type_taxonomy()
     assert_structured_scene_type_counts(parallel_targets);
 
     fprintf('TEST_TARGET_TYPE_TAXONOMY_OK\n');
+end
+
+function assert_target_database_type_mapping(db)
+    % 物理型号保持不变，仅映射到对外统一五类目标类型。
+    expected_names = {'AH-64', 'P-3C', 'F-16', 'BrahMos', ...
+        'B737', 'MQ-9', 'Y-20', 'KJ-2000'};
+    expected_codes = [2, 2, 1, 3, 2, 2, 2, 2];
+    assert(isequal({db.name}, expected_names));
+    assert(isequal([db.type_code], expected_codes));
 end
 
 function assert_structured_scene_type_counts(targets)

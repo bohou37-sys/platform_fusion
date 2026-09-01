@@ -38,7 +38,6 @@ function sim_config = default_sim_config()
     sim_config.scenario.n_targets        = 100;    % 目标批数 (v2文档100, GUI可配50~100)
     sim_config.scenario.max_range_m      = 80e3;   % 目标初始分布最大水平距离 (m)
     sim_config.scenario.min_range_m      = 1e3;    % 目标初始分布最小水平距离 (m)
-    sim_config.scenario.range_resolution = 50;     % 雷达距离分辨率 (m, v2文档)
     sim_config.scenario.min_approach_distance = 20;% 飞机最小接近距离 (m, v2文档)=平行贴近航迹间距
     sim_config.scenario.parallel_gap_factor = 1.0; % 平行贴近间距 = 最小接近距离 × 此系数
 
