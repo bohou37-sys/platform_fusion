@@ -1123,7 +1123,7 @@ draw_anim_frame(anim_data, frame_idx)
 ## 46. 2026-08-24 逐融合航迹传感器批号绑定与综合识别取数
 
 - 不新增全局映射表，也不新增独立第二输出。平台内部融合航迹以 `recognitionSourceTrackId/LastTime/BindCount` 维护各传感器的局部航迹批号；同一批号连续关联即累加，候选批号连续命中 `localTrackRebindHitCount`（默认2）后才切换，避免单帧误关联造成识别属性跳变。
-- 对外的每条 `track_master` 航迹新增 `sensor_batch_bindings` 结构体数组，元素包含 `sensor_id`、`sensor_name`、`sensor_batch_id`、`last_association_time`、`association_count`；其所属融合批号由外层 `track.id` 表示。体系级融合仅透传该字段，不改变体系级关联和滤波。
+- 对外的每条 `track_master` 航迹新增 `sensor_batch_bindings` 结构体数组，元素包含 `sensor_id`、`sensor_name`、`sensor_batch_id`、`platform_fusion_batch_id`、`last_association_time`、`association_count`；其中 `platform_fusion_batch_id` 与发布该记录的平台航迹 `track.id` 相同，使单条记录可独立表达“传感器局部批号→平台融合航迹批号”。体系级融合仅透传该字段，不改变体系级关联和滤波。
 - 综合识别用 `(sensor_id, sensor_batch_id)` 在本帧预处理量测中精确找到对应 `local_track_id` 的属性，并只将该类当前成功匹配的传感器报告写入识别历史；在线流程以融合航迹 `id` 作为识别批号，`target_id_true` 仅保留给离线评估，不参与属性匹配或历史写入。
 - 兼容原有已发布的 `sensor_attrs` 读取方式，并保留 EOIR、TCAS 的属性入口；新增 `test_sensor_batch_bindings` 覆盖公开字段、无真值映射查询和识别输出。
 

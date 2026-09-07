@@ -20,6 +20,7 @@ bindings = platformTracks.sensor_batch_bindings;
 assert(numel(bindings) == 3);
 assert(isequal([bindings.sensor_id], [1, 2, 4]));
 assert(isequal([bindings.sensor_batch_id], [17, 32, 8]));
+assert(isequal([bindings.platform_fusion_batch_id], [101, 101, 101]));
 assert(strcmp(bindings(1).sensor_name, 'radar'));
 assert(strcmp(bindings(2).sensor_name, 'eoir'));
 assert(bindings(1).association_count == 8);
