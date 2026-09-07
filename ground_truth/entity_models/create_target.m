@@ -3,7 +3,7 @@ function target = create_target(id, type_code, affiliation, pos_lla, vel_ned, rc
 %
 % 输入:
 %   id           - 整数, 目标唯一ID (>0)
-%   type_code    - 整数, 目标类型编码 (1=战斗机,2=螺旋桨,3=直升机,4=导弹,5=无人机,6=民航,7=运输机,8=预警机)
+%   type_code    - 整数, 目标类型编码 (1=战斗机,2=非战斗机,3=导弹,4=舰船,5=其它,0=未知)
 %   affiliation  - 整数, 敌我属性 (0=未知,1=敌方,2=我方,3=民航)
 %   pos_lla      - [1x3] 初始位置 [lat(deg), lon(deg), alt(m)]
 %   vel_ned      - [1x3] 初始速度 [vn, ve, vd] NED (m/s)
@@ -38,14 +38,13 @@ function target = create_target(id, type_code, affiliation, pos_lla, vel_ned, rc
     target.type_code       = type_code;
     target.affiliation     = affiliation;
 
-    % 类型名称映射
-    type_names = {'fighter_jet', 'propeller_aircraft', 'helicopter', ...
-                  'cruise_missile', 'uav', 'civil_airliner', ...
-                  'transport_aircraft', 'awacs'};
-    if type_code >= 1 && type_code <= numel(type_names)
-        target.type_name_en = type_names{type_code};
-    else
+    % 对外类型名称仅由统一五类目录决定；型号名另存于 model_name。
+    catalog = target_type_catalog();
+    type_idx = find([catalog.code] == type_code, 1);
+    if isempty(type_idx)
         target.type_name_en = 'unknown';
+    else
+        target.type_name_en = catalog(type_idx).name_en;
     end
 
     % 型号名

@@ -42,10 +42,15 @@ function simulation_gui()
     app.motion_models = {'CV', 'CA', 'CT'};
     app.motion_labels = {'CV (匀速)', 'CA (匀加速)', 'CT (协调转弯)'};
 
-    % 目标类型
-    app.type_codes  = [1, 2, 3, 4, 5, 0];
-    app.type_labels = {'战斗机(1)', '非战斗机(2)', '导弹(3)', ...
-                       '舰船(4)', '其它(5)', '未知(0)'};
+    % 目标类型。型号只定义物理参数，所有对外类型均以该统一目录为准。
+    type_catalog = target_type_catalog();
+    app.type_codes = [[type_catalog.code], 0];
+    app.type_labels = cell(1, numel(app.type_codes));
+    for ii = 1:numel(type_catalog)
+        app.type_labels{ii} = sprintf('%s(%d)', ...
+            type_catalog(ii).name_cn, type_catalog(ii).code);
+    end
+    app.type_labels{end} = '未知(0)';
 
     % 敌我
     app.affil_codes  = [0, 1, 2, 3];
@@ -91,7 +96,7 @@ function simulation_gui()
     % 地面雷达站列表 (可在GUI中配置)
     default_cfg = default_sim_config();
     app.ground_radars = default_cfg.ground_radars;
-    % 随机场景配置 (可在GUI"场景配置"对话框中修改)
+    % 场景物理参数档案与随机空域几何配置 (可在GUI"场景配置"对话框中修改)
     app.scenario_profiles = scenario_target_profiles();
     app.scenario_cfg = default_cfg.scenario;
 
@@ -889,49 +894,52 @@ function simulation_gui()
     end
 
     function cb_scenario_config(~, ~)
-        % 随机场景范围配置对话框: 各类型 高度/速度/RCS 范围 + 分布/分辨率参数
+        % 物理参数档案范围 + 随机空域几何参数配置对话框。
         app = get(fig, 'UserData');
         profs = app.scenario_profiles;
         scfg  = app.scenario_cfg;
         n_prof = numel(profs);
 
-        dlg = uifigure('Name', '随机场景配置', 'Position', [280, 160, 640, 460], ...
+        dlg = uifigure('Name', '随机场景与物理档案配置', 'Position', [280, 160, 760, 500], ...
             'Resize', 'off', 'WindowStyle', 'modal');
-        dgrid = uigridlayout(dlg, [4, 1]);
-        dgrid.RowHeight = {24, 200, 96, 40};
+        dgrid = uigridlayout(dlg, [5, 1]);
+        dgrid.RowHeight = {24, 220, 22, 62, 40};
         dgrid.Padding = [12 12 12 12];
         dgrid.RowSpacing = 8;
 
-        uilabel(dgrid, 'Text', '各目标类型范围 (高度m / 速度m·s⁻¹ / RCS m²):', ...
+        uilabel(dgrid, 'Text', '各物理参数档案范围（高度 m / 速度 m·s⁻¹ / RCS m²）:', ...
             'FontWeight', 'bold');
 
         % 范围表格
-        col_names = {'类型', '高度↓', '高度↑', '速度↓', '速度↑', 'RCS↓', 'RCS↑'};
-        tdata = cell(n_prof, 7);
+        col_names = {'对外类型', '代表型号', '高度↓', '高度↑', '速度↓', '速度↑', 'RCS↓', 'RCS↑'};
+        tdata = cell(n_prof, 8);
         for r = 1:n_prof
             tdata{r,1} = profs(r).name_cn;
-            tdata{r,2} = profs(r).alt_range(1);
-            tdata{r,3} = profs(r).alt_range(2);
-            tdata{r,4} = profs(r).speed_range(1);
-            tdata{r,5} = profs(r).speed_range(2);
-            tdata{r,6} = profs(r).rcs_range(1);
-            tdata{r,7} = profs(r).rcs_range(2);
+            tdata{r,2} = profs(r).model_name;
+            tdata{r,3} = profs(r).alt_range(1);
+            tdata{r,4} = profs(r).alt_range(2);
+            tdata{r,5} = profs(r).speed_range(1);
+            tdata{r,6} = profs(r).speed_range(2);
+            tdata{r,7} = profs(r).rcs_range(1);
+            tdata{r,8} = profs(r).rcs_range(2);
         end
         h_tbl = uitable(dgrid, 'Data', tdata, 'ColumnName', col_names, ...
-            'ColumnEditable', [false, true, true, true, true, true, true], ...
+            'ColumnEditable', [false, false, true, true, true, true, true, true], ...
+            'ColumnWidth', {96, 92, 68, 68, 74, 74, 68, 68}, ...
             'RowName', {});
 
-        % 标量参数区
+        uilabel(dgrid, 'Text', '以下几何参数仅对“随机空域”场景生效:', ...
+            'FontColor', [0.35, 0.35, 0.35]);
+
+        % 随机空域几何参数区
         sgrid = uigridlayout(dgrid, [2, 4]);
         sgrid.RowHeight = {26, 26};
-        sgrid.ColumnWidth = {120, 90, 120, 90};
+        sgrid.ColumnWidth = {150, 90, 150, 90};
         uilabel(sgrid, 'Text', '最小距离(km):');
         h_rmin = uieditfield(sgrid, 'text', 'Value', num2str(scfg.min_range_m/1000));
         uilabel(sgrid, 'Text', '最大距离(km):');
         h_rmax = uieditfield(sgrid, 'text', 'Value', num2str(scfg.max_range_m/1000));
-        uilabel(sgrid, 'Text', '距离分辨率(m):');
-        h_rres = uieditfield(sgrid, 'text', 'Value', num2str(scfg.range_resolution));
-        uilabel(sgrid, 'Text', '平行间距系数:');
+        uilabel(sgrid, 'Text', '平行贴近间距系数:');
         h_gapf = uieditfield(sgrid, 'text', 'Value', num2str(scfg.parallel_gap_factor));
 
         ok_btn = uibutton(dgrid, 'Text', '✔ 保存配置', ...
@@ -944,7 +952,7 @@ function simulation_gui()
             app2 = get(fig, 'UserData');
             td = get(h_tbl, 'Data');
             for rr = 1:n_prof
-                vals = cellfun(@to_num, td(rr, 2:7));
+                vals = cellfun(@to_num, td(rr, 3:8));
                 if any(isnan(vals))
                     uialert(dlg, sprintf('第%d行存在无效数字', rr), '输入错误');
                     return;
@@ -955,18 +963,16 @@ function simulation_gui()
             end
             rmin = str2double(get(h_rmin, 'Value'));
             rmax = str2double(get(h_rmax, 'Value'));
-            rres = str2double(get(h_rres, 'Value'));
             gapf = str2double(get(h_gapf, 'Value'));
-            if any(isnan([rmin, rmax, rres, gapf]))
-                uialert(dlg, '分布/分辨率参数存在无效数字', '输入错误');
+            if any(isnan([rmin, rmax, gapf])) || rmin < 0 || rmax <= rmin || gapf <= 0
+                uialert(dlg, '随机空域几何参数无效', '输入错误');
                 return;
             end
             app2.scenario_cfg.min_range_m         = rmin * 1000;
             app2.scenario_cfg.max_range_m         = rmax * 1000;
-            app2.scenario_cfg.range_resolution    = rres;
             app2.scenario_cfg.parallel_gap_factor = gapf;
             set(fig, 'UserData', app2);
-            set(app2.h_progress, 'Text', '随机场景配置已更新');
+            set(app2.h_progress, 'Text', '场景与物理档案配置已更新');
             close(dlg);
         end
 
@@ -3171,8 +3177,19 @@ function simulation_gui()
             t = app_data.targets(ti);
             affil_str = {'未知','敌方','我方','友方'};
             a_str = affil_str{t.affiliation + 1};
-            items{end+1} = sprintf('[%d] %s | %s | %s | Alt=%.0fm', ...
-                t.id, t.model_name, t.type_name_en, a_str, t.pos_lla(3)); %#ok<AGROW>
+            type_catalog = target_type_catalog();
+            type_idx = find([type_catalog.code] == t.type_code, 1);
+            if isempty(type_idx)
+                type_name = '未知';
+            else
+                type_name = type_catalog(type_idx).name_cn;
+            end
+            model_name = char(string(t.model_name));
+            if isempty(model_name)
+                model_name = '未设置';
+            end
+            items{end+1} = sprintf('[%d] %s | 型号:%s | %s | Alt=%.0fm', ...
+                t.id, type_name, model_name, a_str, t.pos_lla(3)); %#ok<AGROW>
         end
 
         % 更新列表项

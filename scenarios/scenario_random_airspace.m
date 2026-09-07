@@ -3,10 +3,11 @@ function [ownship, targets, sensor_config] = scenario_random_airspace(sim_config
 %
 % 依据《仿真场景设置》生成:
 %   - 在本机探测范围内(默认水平≤80km)随机生成 50~100 批目标;
-%   - 目标类型 民航:战斗:直升:导弹:运输:预警 = 6:1:1:1:0.5:0.5;
+%   - 对外类型仅使用战斗机/非战斗机/导弹/舰船/其它五类；当前空域档案
+%     的物理参照型号可不同，但民航、直升机、运输机和预警机均归为非战斗机。
 %   - 除民航外, 敌我属性按 5:5 随机;
 %   - 至少存在一组交叉航迹和一组平行贴近航迹
-%     (平行间距 = 雷达距离分辨率 × parallel_gap_factor, 大于飞机最小接近距离);
+%     (平行间距 = 最小接近距离 × parallel_gap_factor);
 %   - 各目标飞行高度/速度/RCS 范围取自 scenario_target_profiles() (可在GUI中配置);
 %   - 运动模型默认 CV。
 %
@@ -14,7 +15,7 @@ function [ownship, targets, sensor_config] = scenario_random_airspace(sim_config
 %   sim_config - struct, 仿真配置 (使用 .ref_lla 作为本机/分布中心, .scenario.* 默认值)
 %   opts       - struct (可选), 覆盖默认值:
 %                .n_targets / .max_range_m / .min_range_m /
-%                .range_resolution / .parallel_gap_factor / .profiles /
+%                .parallel_gap_factor / .profiles /
 %                .own_alt / .own_speed
 %
 % 输出:
@@ -28,7 +29,7 @@ function [ownship, targets, sensor_config] = scenario_random_airspace(sim_config
 
     % ===== 读取默认参数 (sim_config.scenario → opts 覆盖) =====
     scfg = struct('n_targets', 100, 'max_range_m', 80e3, 'min_range_m', 1e3, ...
-                  'range_resolution', 50, 'min_approach_distance', 20, ...
+                  'min_approach_distance', 20, ...
                   'parallel_gap_factor', 1.0);
     if isfield(sim_config, 'scenario') && isstruct(sim_config.scenario)
         scfg = merge_fields(scfg, sim_config.scenario);

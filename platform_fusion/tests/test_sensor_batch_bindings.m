@@ -12,6 +12,8 @@ internal.trackId = 101;
 internal.recognitionSourceTrackId([1, 2, 4]) = [17, 32, 8];
 internal.recognitionSourceTrackLastTime([1, 2, 4]) = [12.50, 12.48, 12.46];
 internal.recognitionSourceTrackBindCount([1, 2, 4]) = [8, 15, 3];
+internal.sensorAttrs{1} = struct( ...
+    'type', 1, 'friendfoe', 1, 'military', 1, 'interClass', 1);
 ownship = struct('positionEnu', zeros(3, 1), 'velocityEnu', zeros(3, 1));
 [platformTracks, ~] = fusion_tracks_to_track_master( ...
     internal, ownship, [0, 0, 0], 12.50);
@@ -26,16 +28,9 @@ assert(strcmp(bindings(2).sensor_name, 'eoir'));
 assert(bindings(1).association_count == 8);
 
 track = platformTracks;
-detection = struct( ...
-    'local_track_id', {99, 17}, ...
-    'attributes', { ...
-        struct('type', 2, 'friendfoe', 2, 'military', 2, 'interClass', 1), ...
-        struct('type', 1, 'friendfoe', 1, 'military', 1, 'interClass', 1)});
-preprocessed = struct('onboard_meas', struct( ...
-    'sensor_type', 'radar', 'updated', true, 'detections', detection));
-sensorData = build_recognition_input_v2(track, preprocessed, struct());
+preprocessed = struct();
+sensorData = build_recognition_input_v2(track, struct());
 radarIndex = find(strcmp({sensorData.name}, 'Radar'), 1);
-assert(sensorData(radarIndex).is_current);
 assert(sensorData(radarIndex).type == 1);
 assert(sensorData(radarIndex).friendfoe == 1);
 
