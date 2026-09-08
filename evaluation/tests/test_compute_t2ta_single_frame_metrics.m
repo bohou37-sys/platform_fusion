@@ -1,0 +1,107 @@
+function test_compute_t2ta_single_frame_metrics()
+% TEST_COMPUTE_T2TA_SINGLE_FRAME_METRICS 验证单帧多站计数、分组和守恒口径。
+%
+% 职责：
+%   构造两站、三个到达时刻的微观事件与逐包目标数，覆盖即时正确、即时错误、
+%   拒绝、滑窗尚未确认、逐包日志缺失和微观事件未覆盖。断言统计核心只读取
+%   status、不读取decision_outcome，并正确形成总体、分站和同到达时刻合计。
+%
+% 输入/输出：
+%   无。断言失败抛错；全部通过时打印稳定成功标记。
+project_root = fileparts(fileparts(fileparts(mfilename('fullpath'))));
+addpath(genpath(project_root), '-begin');
+event_template = struct('time', 10, 'arrival_time', 10, ...
+    'station_id', 1, 'packet_sequence', 1, 'station_track_id', 1, ...
+    'ground_id', 1, 'association_stage', 'platform', ...
+    'status', 'correct', 'decision_outcome', 'establishing_correct', ...
+    'association_confirmed', false, ...
+    'effective_association_confirmed', false);
+micro_logs = repmat(event_template, 1, 7);
+
+% GR1第1包：正确、错误、拒绝各1。第一条仍处于滑窗启动期，但单帧必须算正确。
+micro_logs(1).station_track_id = 1;
+micro_logs(1).ground_id = 1;
+micro_logs(2).station_track_id = 2;
+micro_logs(2).ground_id = 2;
+micro_logs(2).status = 'false_alarm';
+micro_logs(2).decision_outcome = 'establishing_wrong';
+micro_logs(3).station_track_id = 3;
+micro_logs(3).ground_id = 3;
+micro_logs(3).status = 'rejected';
+micro_logs(3).decision_outcome = 'correct_rejection';
+
+% GR2第1包：同一到达时刻有2条即时正确事件，用于验证总体跨站求和。
+for index = 4:5
+    micro_logs(index).station_id = 2;
+    micro_logs(index).station_track_id = index - 3;
+    micro_logs(index).ground_id = index - 3;
+end
+
+% GR1第2包：逐包目标数为2，但只有1条微观事件，必须留下1条未覆盖。
+micro_logs(6).arrival_time = 11;
+micro_logs(6).time = 11;
+micro_logs(6).packet_sequence = 2;
+micro_logs(6).station_track_id = 4;
+micro_logs(6).ground_id = 4;
+
+% GR2第2包：没有逐包日志，目标数应回退为微观事件数1。
+micro_logs(7).arrival_time = 12;
+micro_logs(7).time = 12;
+micro_logs(7).station_id = 2;
+micro_logs(7).packet_sequence = 2;
+micro_logs(7).station_track_id = 3;
+micro_logs(7).ground_id = 3;
+micro_logs(7).status = 'rejected';
+
+packet_template = struct('time', 10, 'arrival_time', 10, ...
+    'station_id', 1, 'packet_sequence', 1, 'track_count', 3);
+packet_logs = repmat(packet_template, 1, 3);
+packet_logs(2).station_id = 2;
+packet_logs(2).track_count = 2;
+packet_logs(3).time = 11;
+packet_logs(3).arrival_time = 11;
+packet_logs(3).packet_sequence = 2;
+packet_logs(3).track_count = 2;
+
+metrics = compute_t2ta_single_frame_metrics(micro_logs, packet_logs);
+assert(strcmp(metrics.classification_basis, 'single_frame_status'), ...
+    '单帧统计必须明确声明使用即时status口径。');
+assert(metrics.overall.target_count == 8 && ...
+    metrics.overall.correct_count == 4 && ...
+    metrics.overall.wrong_count == 1 && ...
+    metrics.overall.rejected_count == 2, ...
+    '总体目标、正确、错误或拒绝计数错误。');
+assert(metrics.overall.unclassified_count == 1 && ...
+    metrics.overall.extra_event_count == 0 && ...
+    abs(metrics.overall.coverage_pct - 87.5) < 1e-12, ...
+    '逐包目标数与微观事件的守恒差额计算错误。');
+assert(abs(metrics.overall.correct_pct - 50) < 1e-12 && ...
+    abs(metrics.overall.wrong_pct - 12.5) < 1e-12 && ...
+    abs(metrics.overall.rejected_pct - 25) < 1e-12, ...
+    '三项单帧比例没有使用报文目标总数作为分母。');
+
+assert(numel(metrics.time_summaries) == 3 && ...
+    isequal([metrics.time_summaries.arrival_time], [10 11 12]), ...
+    '全站结果没有按真实报文到达时刻分组。');
+time10 = metrics.time_summaries(1);
+assert(time10.packet_count == 2 && time10.target_count == 5 && ...
+    time10.correct_count == 3 && time10.wrong_count == 1 && ...
+    time10.rejected_count == 1, ...
+    '同一到达时刻的多站报文没有正确求和。');
+
+assert(numel(metrics.station_time_summaries) == 2 && ...
+    isequal([metrics.station_time_summaries.station_id], [1 2]), ...
+    '分站页接口没有按站号隔离并排序。');
+gr1 = metrics.station_time_summaries(1).overall;
+gr2 = metrics.station_time_summaries(2).overall;
+assert(gr1.target_count == 5 && gr1.correct_count == 2 && ...
+    gr1.wrong_count == 1 && gr1.rejected_count == 1 && ...
+    gr1.unclassified_count == 1, 'GR1累计结果错误。');
+assert(gr2.target_count == 3 && gr2.correct_count == 2 && ...
+    gr2.rejected_count == 1 && gr2.target_count_fallback, ...
+    'GR2逐包缺失回退或累计结果错误。');
+assert(~isempty(metrics.warnings), ...
+    '逐包缺失与计数不守恒时必须产生明确warning。');
+
+fprintf('TEST_COMPUTE_T2TA_SINGLE_FRAME_METRICS_OK\n');
+end

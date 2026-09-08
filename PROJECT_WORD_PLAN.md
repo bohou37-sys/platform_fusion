@@ -514,8 +514,12 @@ platform_tracks = run_platform_fusion(onboard_meas, ownship_state, sim_config)
 ### 7.6 `run_system_fusion`
 
 ```matlab
-[system_tracks, raw_gr_tracks] = run_system_fusion(platform_tracks, ground_radar_meas, sim_config)
+[system_tracks, raw_gr_tracks, fusion_diagnostics] = ...
+    run_system_fusion(platform_tracks, ground_radar_meas, sim_config)
 ```
+
+第三输出为可选只读诊断；现有`run_fusion.m`继续只接收前两个输出即可，不需要
+为本次体系级融合迁移修改总融合调度接口。
 
 | 输入 | 类型 | 说明 |
 |---|---|---|
@@ -530,16 +534,37 @@ platform_tracks = run_platform_fusion(onboard_meas, ownship_state, sim_config)
 | `.pos_ecef/.vel_ecef` | ECEF状态 (盲区航迹经盲推外推补偿) |
 | `.cov` | 协方差 (盲区航迹透传报文重构协方差) |
 | `.status` | 航迹状态 |
-| `.source` | 例如 `onboard+GR1+GR2` |
-| `.sensor_attrs` | 传感器属性汇总 (含地面雷达缝合的属性) |
-| `raw_gr_tracks` | 地面雷达确认航迹真值抓取 (仅供离线3D诊断, 严禁参与实时态势拼接) |
+| `.source` | 平台目标保持平台级主来源；盲区唯一航迹使用`ground_datalink_fusion` |
+| `.contributing_sources` | 平台来源与当前有效的逐站数据链来源列表 |
+| `.sensor_attrs` | 平台目标保持平台级原值；盲区目标保持类型稳定空模板 |
+| `.sensor_batch_bindings` | 六字段绑定：机载1～6号透传平台输入；地面7号起保存对应站的数据链航迹批号；平台输出的`platform_fusion_batch_id`等于所属平台ID，独立盲区输出为0 |
+| `.datalink_attribute_reports` | 各雷达站数据链原始属性逐项列举，不投票、不平均、不相互补值 |
+| `raw_gr_tracks` | 各站确认航迹的只读展平诊断视图；`.id`必须与`.station_id`共同解释，严禁参与实时态势拼接 |
+| `fusion_diagnostics` | 可选轻量诊断，包含逐站链路、平台/盲区账本、盲区航迹、接管和投影摘要 |
 
-当前实现 (Phase D, 1490行, 11 persistent): 完整的五模块T2TA数据链融合流水线:
-1. Phase A: 地面雷达站级航迹跟踪 (CV预测→GNN关联→EKF更新→M/N管理, 按站物理隔离)
-2. Phase B: 五模块数据链融合 (打包→8s延迟队列→协方差重构→1500帧历史对齐→M/N=2/3序贯关联→属性旁路缝合)
-3. Phase C: 微观埋点与离线评估 (9字段微观日志+1Hz 3D空间快照+4维统计量)
-4. Phase D: 物理隔离重构 (接收端独立缓存rx_gr_tracks+盲推外推消除8~16s链路延迟)
-当前架构为T2TA纯关联模式 (不做运动学融合, OOSM已于Phase C.2回退)。`system_tracks = [platform_tracks(属性富化), 盲区盲推航迹]`。
+体系级关联融合当前采用以下正式流水线：
+
+1. 各雷达站固定按原始量测`target_id_true`确定本站归属，沿用CV预测与KF更新，并分别从`station_track_id=1`起批；真值用途在站级生成边界终止；
+2. 各站默认每1 s独立打包、独立序号、独立配置时延和独立可扩容队列；
+3. 数据链成员用`(station_id, station_track_id)`复合键与平台历史进行6维关联，
+   同站保持一对一，不同站允许多对一确认同一平台目标；
+4. 未与平台确认的成员进入盲区冻结预测、分站关联和跨站完整一致性聚类，
+   形成唯一`blind_track_id>=20000`；
+5. 盲区状态暂不执行CI或跨站平均，只发布带滞回的最佳数据链来源状态；
+6. 相同复合成员在平台账本和盲区账本中同时确认后，执行平台—盲区接管；
+   盲区内部影子航迹不删除，支持消失后恢复原盲区ID；
+7. 全部到期报文结算后统一重建平台地面贡献和唯一盲区输出。
+
+`run_system_fusion.m`仍位于`fusion`根目录。为保持目录清晰，本次新增的生产
+功能函数统一放在`fusion/system_fusion/`。项目入口使用`genpath`自动加入该
+子目录。体系融合内部30 s平台历史只保存
+`id/time/pos_ecef/vel_ecef/cov/target_id_true`六个关联必需字段；实时输入和
+实时输出中的`sensor_batch_bindings`不受该历史压缩影响。
+
+当前架构仍为T2TA纯关联模式：地面数据链不改写平台目标的
+`pos_ecef/vel_ecef/cov/source/sensor_attrs`。`run_fusion.m`只额外保存体系输出
+所需的轻量1 Hz空间诊断快照；GUI紧凑历史、回放、平台级融合、综合识别、
+威胁评估及既有内存诊断机制均保持远程最新版行为。
 
 ### 7.7 `run_identification`
 
@@ -649,7 +674,7 @@ threat(i).closing_rate
 | 采样调度 | 已实现 | `sensor_update_due` + `sensor_meas.updated` |
 | 预处理 | 占位 | 当前分流，未真正插值/外推/坐标统一；实际坐标转换在各模块内分散实现 |
 | 平台内融合 | 已实现 | `run_platform_fusion` 调用 `platform_fusion/` 在线原生量测关联(MDA分簇)、批量EKF和航迹管理，不依赖真值 |
-| 体系级融合 | 已实现 (Phase D) | `run_system_fusion` (1490行): 地面雷达跟踪+T2TA五模块数据链融合+物理隔离+盲推外推, T2TA纯关联模式 |
+| 体系级融合 | 已实现（多链阶段A～G） | `run_system_fusion`：多站独立跟踪与1 Hz链路、多站对一平台关联、盲区跨链唯一航迹、最佳来源、平台—盲区接管及多站离线接口；仍为T2TA纯关联模式 |
 | 目标识别 | 部分实现 | `run_identification` (135行): 4级识别优先级框架完整, 核心判决逻辑占位(按速度粗略分类) |
 | 威胁评估 | 部分实现 | `run_threat_assessment` (160行): 三阶段评估框架+几何量计算完整, 评分逻辑占位(全返回level=0) |
 
@@ -679,7 +704,7 @@ flowchart TD
     A["阶段1：预处理补全<br/>时间同步、历史缓存、坐标转换、格式统一<br/>🔲 待实现"]
     B["阶段2：平台内融合<br/>量测-航迹关联、EKF、航迹管理<br/>✅ 已完成 (platform_fusion/)"]
     C["阶段3：地面雷达处理<br/>量测转航迹、数据链模拟<br/>✅ 已完成 (Phase A+B)"]
-    D["阶段4：体系级融合<br/>T2TA关联 + 属性缝合<br/>✅ 已完成 (Phase D)"]
+    D["阶段4：体系级融合<br/>多站平台关联 + 盲区唯一航迹 + 接管恢复<br/>✅ 已完成至多链阶段G"]
     E["阶段5：目标识别<br/>ADS-B/ADI/ESM/航迹特征<br/>🔶 接口完整, 核心逻辑待实现"]
     F["阶段6：威胁评估<br/>属性、类型、距离、速度、航向、时间裕度<br/>🔶 接口完整, 评分逻辑待实现"]
     G["阶段7：运动学融合(可选)<br/>OOSM/T2TF运动学融合<br/>❌ 已评估并回退 (Phase C.2)"]
@@ -780,6 +805,38 @@ generate_sample_data();
 | Pandoc | 自动化构建 | `pandoc PROJECT_WORD_PLAN.md -o PROJECT_WORD_PLAN.pdf --pdf-engine=xelatex` |
 
 如果 Mermaid 图需要在 Pandoc 中渲染，建议先用 Typora 导出，或配置 `mermaid-filter` / `mermaid-cli`。
+
+### 10.3 真值分组数据链基准版
+
+当前体系融合模块在仿真环境中构造“量测误差真实、站内归属正确”的
+地面数据链航迹，以便把体系级T2TA关联与盲区聚类从地面雷达站自身的错误
+关联问题中隔离出来。该版本不增加运行模式配置，也不保留原站内GNN、六维
+马氏距离门限或Hungarian量测分配分支。
+
+固定数据流如下：
+
+```text
+ground_radar_sensor原始带噪量测
+  → ground_radar_to_ecef坐标与协方差转换
+  → 每站按target_id_true确定活动航迹归属
+  → 原CV预测与六维KF更新
+  → 本站station_track_id批号与生命周期
+  → 10 s一次性预热
+  → 既有1 Hz独立数据链、时延、T2TA关联、盲区聚类与体系输出
+```
+
+一个活动站级航迹的`target_id_true`在其生命周期内必须是唯一且不可变的。
+同站同帧重复真值、无效真值或同站同真值存在多个活动批号均作为上游/状态
+契约错误立即抛出，不回退到空间关联。短时漏检继续沿用预测状态；连续真实
+扫描漏检达到既有删除条件后删除，后续重新出现时分配新的本站批号并重新
+预热。不同雷达站仍各自从1开始分配批号，对外身份始终是
+`(station_id, station_track_id)`，不能直接把真值ID当作数据链批号。
+
+真值使用边界必须严格区分：`target_id_true`只允许在站级原始量测归属和离线
+评估中使用；报文接收后的平台关联代价、M/N窗口、确认直分配、盲区成员关联、
+新生聚类、最佳来源选择和体系融合均不得读取真值作在线判决。本版本保留原始
+地面雷达量测噪声、现有CV/KF参数、1 Hz报文周期、链路时延和10 s预热，因此
+与原项目对比时，主要变量是“站内量测归属是否正确”。
 
 ---
 

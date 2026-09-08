@@ -66,7 +66,8 @@ track/
 │   └── coordinate/             # 坐标系管理与转换
 ├── sensor_models/              # 第2层：传感器层
 ├── preprocessing/              # 第3层：预处理层
-├── fusion/                     # 第4层：融合层 (调度器+体系级融合)
+├── fusion/                     # 第4层：融合层；run_system_fusion保留为体系入口
+│   └── system_fusion/          # 多站体系级融合专用生产功能函数
 ├── platform_fusion/            # 第4层扩展：在线原生量测融合核心引擎 (30+文件)
 ├── visualization/              # 可视化工具
 ├── evaluation/                 # 性能评估
@@ -201,10 +202,10 @@ sim_config.t_total = 300;    % 总仿真时间 (秒)
 - [x] 20目标双组近距交叉样例 `scenario_crossing_close_groups20` 已接入，不替代棋盘式交叉场景
 - [x] 20目标纯平行样例 `scenario_parallel_separated_groups20` 已接入，不替代交叉场景
 - [x] **平台内在线原生量测融合** (`platform_fusion/`)：MDA分簇关联 + 批量EKF + 航迹管理
-- [x] **体系级融合** (`fusion/run_system_fusion.m`)：Phase D 完成 — 地面雷达跟踪 + T2TA五模块数据链融合 + 物理隔离 + 盲推外推 (1490行)
+- [x] **体系级融合** (`fusion/run_system_fusion.m`)：多链阶段A～G完成 — 多站独立跟踪与1 Hz链路、多站平台关联、盲区跨链唯一航迹、最佳来源及平台—盲区接管；专用函数位于`fusion/system_fusion/`
 - [x] 传感器量测新增 `sensor_meas.updated`，区分"未到采样时刻"和"采样但0检测"
 - [x] 已提供 10批交叉样例和 20目标双组垂直交叉样例：`docs/sample_data/`
-- [x] 4个离线分析脚本 + 3份评估数据文件 + Phase D 冒烟测试
+- [x] 4个多雷达站离线分析脚本 + 复合身份评估接口 + 阶段A～G回归测试
 - [ ] 预处理层坐标转换、时间同步、格式统一仍为占位 (`run_preprocessing` 做来源分流)
 - [ ] 综合识别 (`run_identification`) 和威胁评估 (`run_threat_assessment`) 接口完整，核心判决逻辑待实现
 

@@ -258,6 +258,35 @@ function [tracks, identity, threat, diagnostics] = run_fusion(preprocessed, sim_
                 end
             end
 
+            % 提取体系级最终输出的轻量1 Hz快照。该字段记录真正交给识别、
+            % 威胁评估和GUI实时态势的system_tracks，而不是原始地面站航迹。
+            % 为控制历史内存和MAT文件体积，只保存离线空间诊断所需的身份、
+            % 运动状态、来源和仿真真值探针；不复制6×6协方差、属性树、逐站
+            % 报告或绑定表。现有GUI不读取该新增字段，因此显示逻辑保持不变。
+            snapshot.system_tracks = [];
+            if ~isempty(system_tracks)
+                for s_idx = 1:length(system_tracks)
+                    snapshot.system_tracks(s_idx).id = system_tracks(s_idx).id;
+                    snapshot.system_tracks(s_idx).time = system_tracks(s_idx).time;
+                    snapshot.system_tracks(s_idx).pos_ecef = ...
+                        system_tracks(s_idx).pos_ecef;
+                    snapshot.system_tracks(s_idx).vel_ecef = ...
+                        system_tracks(s_idx).vel_ecef;
+                    snapshot.system_tracks(s_idx).status = ...
+                        system_tracks(s_idx).status;
+                    snapshot.system_tracks(s_idx).source = ...
+                        system_tracks(s_idx).source;
+                    snapshot.system_tracks(s_idx).is_blind_output = ...
+                        system_tracks(s_idx).id >= 20000;
+                    if isfield(system_tracks(s_idx), 'target_id_true')
+                        snapshot.system_tracks(s_idx).target_id_true = ...
+                            system_tracks(s_idx).target_id_true;
+                    else
+                        snapshot.system_tracks(s_idx).target_id_true = -1;
+                    end
+                end
+            end
+
             % 提取地面雷达确认航迹 3D 坐标 (★ 绕过重影过滤，使用全量航迹)
             snapshot.ground_tracks = [];
             if exist('raw_gr_tracks', 'var') && ~isempty(raw_gr_tracks)

@@ -205,7 +205,9 @@ function ecef_tracks = ground_radar_to_ecef(ground_radar_meas, sim_config)
             ecef_tracks(track_idx).meas_spherical   = det.meas_value;
             ecef_tracks(track_idx).station_lla      = station.pos_lla;
 
-            % 转发原始量测属性 (含 rcs_meas, 供体系级融合数据链打包使用)
+            % 原样转发地面雷达v2识别属性。当前正式字段为rcs、type、
+            % friendfoe、military和interClass；本坐标转换函数不重命名、
+            % 推断或融合属性，字段适配由run_system_fusion的站级航迹层负责。
             if isfield(det, 'attributes')
                 ecef_tracks(track_idx).attributes = det.attributes;
             else
