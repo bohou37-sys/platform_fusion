@@ -7,7 +7,7 @@ function run_t2ta_rmse_tests()
 % 多站平台关联、阶段E
 % 盲区跨链唯一航迹、阶段F平台—盲区接管/恢复、体系内部平台历史轻量化、
 % 平台/盲区确认关系主动打破、站级上报门控、空间快照、盲区旁路诊断、
-% 确认直分配和地面来源绑定测试。测试前移除项目根
+% 确认直分配、加权竞争/三包原子切换和地面来源绑定测试。测试前移除项目根
 % results搜索路径，防止临时测试目录中的相对日志被同名
 % 路径抢占。
 
@@ -43,6 +43,8 @@ test_system_fusion_stage_f_platform_blind_handover();
 test_compact_system_fusion_platform_history();
 test_system_confirmed_binding_direct_assignment();
 test_system_confirmed_binding_break_state_machine();
+test_platform_weighted_competition();
+test_system_weighted_competition_integration();
 test_system_blind_confirmed_binding_break_state_machine();
 test_system_fusion_ground_track_reporting_gate();
 test_system_sensor_batch_bindings();

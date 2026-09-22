@@ -206,5 +206,17 @@ legacyResult = compute_t2ta_rmse(legacyLogs, groundTruth, 7);
 assert(~legacyResult.available && contains(legacyResult.message, '旧日志'), ...
     '旧日志应安全降级并明确提示重新运行仿真。');
 
+% v5竞争考察：候选P202位置不同，正式P101仍有5m误差，不能用候选计算。
+held=logs(2); held.platform_id=202; held.effective_platform_id=101;
+held.effective_association_confirmed=true; held.decision_outcome='confirmed_correct';
+held.effective_platform_assoc_pos_ecef=[203 4 0];
+held.effective_platform_assoc_vel_ecef=[10 0 0]; held.effective_platform_state_time=20;
+held.platform_assoc_pos_ecef=[99999 99999 99999];
+held_result=compute_t2ta_rmse(held,groundTruth,7);
+assert(held_result.valid_count==1&&abs(held_result.total_rmse_m-5)<1e-12, ...
+    '竞争待切换期间必须使用正式生效平台位置计算误差。');
+held.effective_platform_assoc_pos_ecef=nan(1,3);
+missing_result=compute_t2ta_rmse(held,groundTruth,7);
+assert(missing_result.valid_count==0,'正式位置缺失不可回退到另一候选平台。');
 fprintf('TEST_COMPUTE_T2TA_RMSE_OK\n');
 end

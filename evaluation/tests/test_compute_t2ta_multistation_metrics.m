@@ -6,6 +6,10 @@ function test_compute_t2ta_multistation_metrics()
 %   把不同站的批号1合并；同时覆盖确认正确、确认错联、正确拒绝、系统污染、
 %   系统碎片和连续错误事件段六类正式口径，并验证旧调用方即使请求5 s窗口，
 %   正式统计仍固定使用1 s且生成四份独立分站时间趋势。
+%   另覆盖五类业务合计、待确认两类合并、信息不足隔离、历史确认优先及重新
+%   建立、未知存在标志和空数据；不把本帧候选真值用于填补生效平台未知真值。
+%   额外核验正确关联率的原始整数分子及各层累计，排除不应关联或存在性未知的
+%   确认正确事件，保证界面分式计数和百分比使用同一范围。
 %
 % 输入：
 %   无。测试自行构造schema v3事件和元数据。
@@ -91,6 +95,7 @@ for station_index = 1:numel(metrics.station_time_bins)
         '每个站的正式时间分箱宽度都必须严格为1 s。');
 end
 assert(metrics.overall.confirmed_correct == 3 && ...
+    metrics.overall.positive_confirmed_correct == 3 && ...
     metrics.overall.confirmed_wrong == 1 && ...
     metrics.overall.correct_rejection == 1, ...
     '总体互斥事件计数错误。');
@@ -121,6 +126,142 @@ assert(legacy_metrics.events.station_id == 1 && ...
     legacy_metrics.events.station_track_id == legacy.ground_id && ...
     ~isempty(legacy_metrics.warnings), ...
     '旧单站日志应按GR1与ground_id明确降级并给出提示。');
+assert(legacy_metrics.overall.unknown_opportunities == 1 && ...
+    legacy_metrics.overall.positive_opportunities == 0 && ...
+    legacy_metrics.overall.negative_opportunities == 0 && ...
+    isnan(legacy_metrics.overall.end_to_end_correct_pct), ...
+    '旧日志存在性未知时不能假定全部是正机会，应保留条件指标不可评价语义。');
+assert(legacy_metrics.overall.confirmed_correct == 1 && ...
+    legacy_metrics.overall.positive_confirmed_correct == 0);
+
+% 已生效的确认关系仍可正确，但历史平台存在标志为false/未知时不进入该条件分子。
+numerator_logs = repmat(template, 1, 3);
+numerator_logs(2).expected_platform_present = false;
+numerator_logs(3).expected_platform_present = NaN;
+numerator_metrics = compute_t2ta_multistation_metrics(numerator_logs, meta);
+assert(numerator_metrics.overall.confirmed_correct == 3 && ...
+    numerator_metrics.overall.positive_confirmed_correct == 1 && ...
+    numerator_metrics.overall.positive_opportunities == 1 && ...
+    numerator_metrics.overall.end_to_end_correct_pct == 100, ...
+    '分式必须保留应关联范围中的整数分子，不能用全部确认正确数代替。');
+
+% 八个细分类别映射为五个业务类别及不可评价，各目标每次只计入一类。
+category_logs = repmat(template, 1, 8);
+for index = 1:8
+    category_logs(index).station_track_id = index;
+    category_logs(index).ground_id = index;
+    category_logs(index).station_id = 2 + 3 * mod(index, 2);
+end
+category_logs(2).status = 'false_alarm';
+category_logs(2).platform_true_id = 8;
+category_logs(2).effective_platform_true_id = 8;
+category_logs(2).decision_outcome = 'confirmed_wrong';
+for index = 3:6
+    category_logs(index).effective_association_confirmed = false;
+    category_logs(index).association_confirmed = false;
+    category_logs(index).effective_platform_id = -1;
+    category_logs(index).effective_platform_true_id = -1;
+end
+category_logs(3).decision_outcome = 'establishing_correct';
+category_logs(4).status = 'false_alarm';
+category_logs(4).platform_true_id = 8;
+category_logs(4).decision_outcome = 'establishing_wrong';
+for index = 5:6
+    category_logs(index).status = 'rejected';
+    category_logs(index).platform_id = -1;
+    category_logs(index).platform_true_id = -1;
+end
+category_logs(5).expected_platform_present = false;
+category_logs(5).decision_outcome = 'correct_rejection';
+category_logs(6).decision_outcome = 'rejected_expected';
+category_logs(7).effective_platform_true_id = -1;
+category_logs(7).decision_outcome = 'confirmed_unknown';
+category_logs(8).effective_association_confirmed = false;
+category_logs(8).status = 'unrecognized';
+category_logs(8).decision_outcome = 'unevaluable';
+five = compute_t2ta_multistation_metrics(category_logs, meta);
+s = five.overall;
+assert(isequal([s.confirmed_correct, s.confirmed_wrong, s.undetermined, ...
+    s.correct_rejection, s.rejected_expected, s.unevaluable_total], [1 1 2 1 1 2]));
+assert(s.total_events == 8 && s.evaluable_events == 6 && ...
+    s.establishing_correct == 1 && s.establishing_wrong == 1 && ...
+    s.confirmed_unknown == 1 && s.unevaluable == 1 && isempty(five.warnings), ...
+    '未确定只合并待确认两类，不能吞并未知信息或丢失细分依据。');
+assert(isequal([five.station_summaries.identity], [2 5]));
+fields = {'total_events', 'confirmed_correct', 'positive_confirmed_correct', ...
+    'confirmed_wrong', 'undetermined', ...
+    'correct_rejection', 'rejected_expected', 'unevaluable_total'};
+bin_summaries = [five.time_bins.summary];
+packet_summaries = [five.packet_summaries.summary];
+for index = 1:numel(fields)
+    name = fields{index};
+    assert(sum([five.station_summaries.(name)]) == s.(name) && ...
+        sum([packet_summaries.(name)]) == s.(name) && ...
+        sum([bin_summaries.(name)]) == s.(name), '逐站、逐包和1 s分箱计数不守恒。');
+end
+
+% 本帧未分配但旧确认仍生效：必须按生效平台真值评价，而非直接算拒绝。
+retained = template;
+retained.status = 'rejected';
+retained.platform_id = -1;
+retained.platform_true_id = -1;
+retained.decision_outcome = 'correct_rejection'; % 故意遗留错误标签，检验字段优先。
+retained_metrics = compute_t2ta_multistation_metrics(retained, meta);
+assert(retained_metrics.overall.confirmed_correct == 1 && ...
+    retained_metrics.overall.correct_rejection == 0 && ~isempty(retained_metrics.warnings));
+retained.effective_platform_true_id = 8;
+retained_metrics = compute_t2ta_multistation_metrics(retained, meta);
+assert(retained_metrics.overall.confirmed_wrong == 1);
+
+% 生效平台明确未知时，即使当前候选和最近历史都已知，也不得借用它们的真值。
+unknown = template;
+unknown.arrival_time = 11;
+unknown.packet_sequence = 11;
+unknown.effective_platform_true_id = -1;
+unknown.decision_outcome = 'confirmed_unknown';
+unknown_metrics = compute_t2ta_multistation_metrics([template unknown], meta);
+assert(unknown_metrics.overall.confirmed_correct == 1 && ...
+    unknown_metrics.overall.unevaluable_total == 1 && unknown_metrics.overall.undetermined == 0);
+unknown.true_id = -1;
+unknown.effective_platform_true_id = 7;
+unknown_metrics = compute_t2ta_multistation_metrics(unknown, meta);
+assert(unknown_metrics.overall.confirmed_unknown == 1 && ...
+    unknown_metrics.overall.confirmed_wrong == 0, '本目标真值未知不能当作确认错联。');
+different_binding = rmfield(template, 'effective_platform_true_id');
+different_binding.effective_platform_id = 202;
+different_metrics = compute_t2ta_multistation_metrics(different_binding, meta);
+assert(different_metrics.overall.confirmed_unknown == 1, ...
+    '旧日志缺生效真值且绑定不同平台时，不得借用当前候选平台的已知真值。');
+
+% 重新建立时effective=false优先于旧确认字段、命中数和旧decision_outcome。
+rebuilding = template;
+rebuilding.effective_association_confirmed = false;
+rebuilding.window_hits = 3;
+rebuilding_metrics = compute_t2ta_multistation_metrics(rebuilding, meta);
+assert(rebuilding_metrics.overall.undetermined == 1 && ...
+    rebuilding_metrics.overall.confirmed_correct == 0);
+
+% 未分配的存在标志缺失/非法时不可评价，不默认为漏关联或正确拒绝。
+invalid_flags = {[], NaN, Inf, -1, 2, 'false', "true", [false true], 1i};
+invalid = category_logs(6);
+for index = 1:numel(invalid_flags)
+    invalid.expected_platform_present = invalid_flags{index};
+    result = compute_t2ta_multistation_metrics(invalid, meta);
+    assert(result.overall.unevaluable_total == 1 && result.overall.undetermined == 0 && ...
+        result.overall.rejected_expected == 0 && result.overall.correct_rejection == 0 && ...
+        result.overall.unknown_opportunities == 1 && ...
+        isnan(result.overall.end_to_end_correct_pct) && ~isempty(result.warnings));
+end
+result = compute_t2ta_multistation_metrics(rmfield(invalid, 'expected_platform_present'), meta);
+assert(result.overall.unevaluable_total == 1 && result.overall.negative_opportunities == 0);
+for flag = [0 1]
+    invalid.expected_platform_present = flag;
+    result = compute_t2ta_multistation_metrics(invalid, meta);
+    assert(result.overall.rejected_expected == flag && result.overall.correct_rejection == 1 - flag);
+end
+empty = compute_t2ta_multistation_metrics(struct([]), meta);
+assert(empty.overall.total_events == 0 && empty.overall.undetermined == 0 && ...
+    isnan(empty.overall.confirmed_precision_pct) && isempty(empty.station_time_bins));
 
 fprintf('TEST_COMPUTE_T2TA_MULTISTATION_METRICS_OK\n');
 end

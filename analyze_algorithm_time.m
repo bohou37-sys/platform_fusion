@@ -1,105 +1,198 @@
 function analyze_algorithm_time(mat_file_path)
-% ANALYZE_ALGORITHM_TIME 分析多雷达站逐包T2TA关联算法耗时。
-%
-% 职责：
-%   读取t2tf_metrics_log.mat，把每份数据链报文按station_id分组，展示逐包
-%   耗时序列以及各站平均值、95百分位和最大值。算法计时口径是单站报文的
-%   关联求解，不含报文解包与磁盘I/O。
-%
-% 输入：
-%   mat_file_path - 可选，耗时日志MAT路径。省略时读取项目results目录。
-%
-% 输出：
-%   无。命令行打印总体/分站摘要，并创建多站耗时分析uifigure。
-%
-% 兼容规则：
-%   旧日志没有station_id、arrival_time和packet_sequence时，全部事件按GR1、
-%   time和原始顺序解释；不会从source或数组下标猜测其他站号。
+% ANALYZE_ALGORITHM_TIME 展示接收端逐帧完整耗时、阶段分解及分站关联明细。
+% 输入：mat_file_path为可选MAT路径，默认本项目results/t2tf_metrics_log.mat。
+% 输出：无；创建图窗并打印平均值/最大值，所有耗时单位ms、仿真时间单位s。
+% 口径：完整耗时包含解包、关联、盲区、接管、输出及内存诊断；不含发送端
+% 仿真、磁盘落盘和绘图。逐包algo_time_ms为嵌套明细，不能再加到逐帧总量。
+% 兼容：旧日志仅展示分站关联并明确提示；无报文但有逐帧记录仍可正常展示。
+% 不补算缺失耗时，不覆盖结果文件；新口径必须重新运行仿真后获得。
 project_root = fileparts(mfilename('fullpath'));
 if nargin < 1 || isempty(mat_file_path)
-    mat_file_path = fullfile(project_root, 'results', 't2tf_metrics_log.mat');
+    mat_file_path = fullfile(project_root,'results','t2tf_metrics_log.mat');
 end
-metrics = load_timing_metrics(mat_file_path);
-if isempty(metrics)
-    error('T2TA:EmptyTimingLog', '耗时日志中没有可分析的站级报文。');
+[packets,frames,phase_fields,phase_labels] = load_timing_data(mat_file_path);
+if isempty(packets) && isempty(frames)
+    error('T2TA:EmptyTimingLog','日志中没有有效的逐帧或逐包耗时记录。');
 end
-
-station_ids = unique([metrics.station_id], 'sorted');
-times_ms = [metrics.algo_time_ms];
-fprintf('=== 体系级多数据链T2TA算法性能报告 ===\n');
-fprintf('处理报文总数: %d 包\n', numel(metrics));
-fprintf('总体平均/95%%/最大耗时: %.3f / %.3f / %.3f ms\n', ...
-    mean(times_ms), percentile95(times_ms), max(times_ms));
-for station_id = station_ids
-    selected = metrics([metrics.station_id] == station_id);
-    values = [selected.algo_time_ms];
-    fprintf('GR%d: %d包, 平均 %.3f ms, 95%% %.3f ms, 最大 %.3f ms\n', ...
-        station_id, numel(values), mean(values), ...
-        percentile95(values), max(values));
+if isempty(frames)
+    name = '体系级T2TA算法耗时（多雷达站）';
+else
+    name = '体系级关联融合每帧处理耗时';
 end
-
-fig = uifigure('Name', '体系级T2TA算法耗时（多雷达站）', ...
-    'Position', [120 100 1320 760], 'Color', 'w');
-layout = uigridlayout(fig, [2, 1], 'RowHeight', {'2x', '1x'}, ...
-    'Padding', [12 12 12 12]);
-ax_time = uiaxes(layout);
-ax_summary = uiaxes(layout);
-station_colors = lines(max(1, numel(station_ids)));
-
-hold(ax_time, 'on');
-for station_index = 1:numel(station_ids)
-    station_id = station_ids(station_index);
-    selected = metrics([metrics.station_id] == station_id);
-    plot(ax_time, [selected.arrival_time], [selected.algo_time_ms], ...
-        '.-', 'Color', station_colors(station_index, :), ...
-        'LineWidth', 1.2, 'MarkerSize', 10, ...
-        'DisplayName', sprintf('GR%d', station_id));
+fig = uifigure('Name',name,'Position',[100 80 1380 820], ...
+    'Color','w','Tag','AlgorithmTiming');
+layout = uigridlayout(fig,[1 1],'Padding',[10 10 10 10]);
+tabs = uitabgroup(layout);
+if ~isempty(frames)
+    draw_frame_timing(uitab(tabs,'Title','每帧总耗时'),frames);
+    draw_phase_timing(uitab(tabs,'Title','阶段耗时'),frames,phase_fields,phase_labels);
+else
+    fprintf('旧日志未记录完整逐帧耗时；以下仅为分站单包关联处理耗时。\n');
 end
-hold(ax_time, 'off'); grid(ax_time, 'on');
-xlabel(ax_time, '数据链报文到达时间（s）', 'FontWeight', 'bold');
-ylabel(ax_time, '单包关联耗时（ms）', 'FontWeight', 'bold');
-title(ax_time, '各雷达站独立数据链报文T2TA处理耗时', 'FontWeight', 'bold');
-legend(ax_time, 'Location', 'best');
-
-summary_values = zeros(numel(station_ids), 3);
-for station_index = 1:numel(station_ids)
-    values = [metrics([metrics.station_id] == ...
-        station_ids(station_index)).algo_time_ms];
-    summary_values(station_index, :) = ...
-        [mean(values), percentile95(values), max(values)];
-end
-bar(ax_summary, station_ids, summary_values, 'grouped'); grid(ax_summary, 'on');
-xticks(ax_summary, station_ids);
-xticklabels(ax_summary, arrayfun(@(id) sprintf('GR%d', id), station_ids, ...
-    'UniformOutput', false));
-ylabel(ax_summary, '耗时（ms）', 'FontWeight', 'bold');
-title(ax_summary, '分雷达站耗时摘要', 'FontWeight', 'bold');
-legend(ax_summary, {'平均值', '95百分位', '最大值'}, 'Location', 'best');
+draw_packet_timing(uitab(tabs,'Title','分站单包关联耗时'),packets,isempty(frames));
 end
 
-function metrics = load_timing_metrics(mat_file_path)
-% LOAD_TIMING_METRICS 读取并规范化新旧耗时日志。
+function [packets,frames,fields,labels] = load_timing_data(path)
+% LOAD_TIMING_DATA 读取新旧日志并检查逐帧计时字段和阶段守恒。
+% 输入：MAT路径。输出：规范化逐包/逐帧struct和阶段字段/标签cell数组。
+% 时间s、耗时ms；旧日志缺逐帧变量返回空。新日志字段缺失、非有限、负值或
+% 阶段总和不一致时报错，避免把损坏数据当完整耗时；不猜测或伪造新指标。
+if isstring(path) && isscalar(path), path=char(path); end
+if ~ischar(path) || ~isfile(path)
+    error('T2TA:MissingTimingLog','未找到耗时日志。');
+end
+data=load(path);
+fields={'input_ms','packet_ms','blind_ms','output_ms','diagnostic_ms'};
+labels={'输入与接收维护','逐包平台关联处理','盲区与缓存维护','接管与输出','诊断与其余维护'};
+raw=struct([]);
+if isfield(data,'t2tf_eval_metrics') && isstruct(data.t2tf_eval_metrics)
+    raw=data.t2tf_eval_metrics;
+end
+packets=normalize_packet_metrics(raw);
+frames=struct([]);
+if ~isfield(data,'t2tf_frame_metrics') || isempty(data.t2tf_frame_metrics), return; end
+frames=data.t2tf_frame_metrics;
+required=[{'time','frame_index','packet_count','total_ms'},fields];
+if ~isstruct(frames) || ~all(isfield(frames,required))
+    error('T2TA:InvalidFrameTiming','逐帧耗时日志缺少必要字段。');
+end
+for k=1:numel(frames)
+    for j=1:numel(required)
+        value=frames(k).(required{j});
+        if ~isnumeric(value) || ~isscalar(value) || ~isfinite(value) || value<0
+            error('T2TA:InvalidFrameTiming','逐帧耗时日志存在非法字段值。');
+        end
+    end
+    phase_sum=0;
+    for j=1:numel(fields), phase_sum=phase_sum+frames(k).(fields{j}); end
+    if abs(phase_sum-frames(k).total_ms)>max(1e-6,frames(k).total_ms*1e-8)
+        error('T2TA:InvalidFrameTiming','阶段耗时之和与本帧总耗时不一致。');
+    end
+end
+[~,order]=sortrows([[frames.time]',[frames.frame_index]'],[1 2]);
+frames=frames(order);
+end
+
+function draw_frame_timing(tab,frames)
+% DRAW_FRAME_TIMING 绘制所有处理步的总耗时及按报文有无划分的摘要。
+% 输入：父页签、完整逐帧记录；输出无。横轴仿真s，纵轴实测ms。
+% 有报文帧是packet_count>0，包含空心跳；空子集显示NaN，不伪造零耗时。
+layout=uigridlayout(tab,[3 1],'RowHeight',{'1x',135,44},'Padding',[12 12 12 12]);
+ax=uiaxes(layout,'Tag','FrameTimingAxes');
+time=[frames.time]; total=[frames.total_ms]; active=[frames.packet_count]>0;
+plot(ax,time,total,'-','Color',[.15 .40 .70],'LineWidth',1.1,'DisplayName','每帧总耗时');
+hold(ax,'on');
+if any(active)
+    plot(ax,time(active),total(active),'.','Color',[.85 .35 .10], ...
+        'MarkerSize',9,'DisplayName','有新报文的帧');
+end
+hold(ax,'off'); grid(ax,'on'); legend(ax,'Location','best');
+xlabel(ax,'仿真时间（s）'); ylabel(ax,'每帧处理耗时（ms）');
+title(ax,'体系级关联融合每帧处理耗时（不含日志落盘及绘图）');
+masks={true(size(active)),active,~active}; names={'全部帧','有新报文的帧','无新报文的帧'};
+rows=cell(3,4);
+fprintf('=== 体系级接收端完整逐帧耗时（含内存诊断，不含落盘及绘图）===\n');
+for k=1:3
+    values=total(masks{k}); [average,peak]=timing_summary(values);
+    rows(k,:)={names{k},numel(values),average,peak};
+    fprintf('%s: %d帧，平均 %.3f ms，最大 %.3f ms\n',names{k},numel(values),average,peak);
+end
+uitable(layout,'Data',rows,'ColumnName',{'统计范围','帧数','平均耗时（ms）','最大耗时（ms）'}, ...
+    'ColumnWidth',{'1x','1x','1x','1x'},'RowName',{},'Tag','FrameTimingSummary');
+uilabel(layout,'Text','每帧汇总全部到期报文和公共盲区处理；无新报文帧仍包含维护开销。统计包含内存评估与诊断，不包含地面站生成/发送仿真。', ...
+    'WordWrap','on','FontColor',[.35 .40 .46]);
+end
+
+function draw_phase_timing(tab,frames,fields,labels)
+% DRAW_PHASE_TIMING 展示互斥阶段堆叠曲线及均值/最大值/累计占比。
+% 输入：页签、逐帧记录、五阶段字段和中文标签；输出无，时间s、耗时ms。
+% 占比按各阶段累计耗时除以全部帧总耗时计算；总量为0时占比记0。
+layout=uigridlayout(tab,[3 1],'RowHeight',{'1x',200,40},'Padding',[12 12 12 12]);
+ax=uiaxes(layout,'Tag','PhaseTimingAxes');
+values=zeros(numel(frames),numel(fields));
+for j=1:numel(fields), values(:,j)=[frames.(fields{j})]'; end
+if numel(frames)>1
+    shapes=area(ax,[frames.time],values,'LineStyle','none');
+else
+    shapes=bar(ax,frames.time,values,'stacked');
+end
+% 独立图例代理避免部分MATLAB版本在隐藏页签初始化Area图例时出现SceneNode错误。
+colors=lines(numel(fields)); proxies=gobjects(1,numel(fields)); hold(ax,'on');
+for j=1:numel(fields)
+    set(shapes(j),'FaceColor',colors(j,:),'HandleVisibility','off');
+    proxies(j)=plot(ax,NaN,NaN,'-','Color',colors(j,:),'LineWidth',6);
+end
+hold(ax,'off');
+grid(ax,'on'); xlabel(ax,'仿真时间（s）'); ylabel(ax,'阶段耗时（ms）');
+title(ax,'接收端各阶段耗时（堆叠总高度等于本帧总耗时）');
+legend(ax,proxies,labels,'Location','best');
+denominator=sum([frames.total_ms]); rows=cell(numel(fields),4);
+for j=1:numel(fields)
+    [average,peak]=timing_summary(values(:,j));
+    fraction=100*sum(values(:,j))/max(denominator,eps);
+    rows(j,:)={labels{j},average,peak,fraction};
+end
+uitable(layout,'Data',rows,'ColumnName',{'处理阶段','平均耗时（ms）','最大耗时（ms）','累计耗时占比（%）'}, ...
+    'ColumnWidth',{'1x','1x','1x','1x'},'RowName',{},'Tag','PhaseTimingSummary');
+uilabel(layout,'Text','分站单包关联耗时已包含在“逐包平台关联处理”中，不再重复计入总量。各阶段最大值可能出现在不同帧。', ...
+    'WordWrap','on','FontColor',[.35 .40 .46]);
+end
+
+function draw_packet_timing(tab,packets,legacy_only)
+% DRAW_PACKET_TIMING 保留旧口径的分站单包关联曲线，仅展示平均和最大值。
+% 输入：页签、规范化逐包记录、是否只有旧口径；输出无。时间s、耗时ms。
+% 空数据展示说明而不报错；旧日志提示无法推算完整耗时，不把公共阶段分摊到站。
+layout=uigridlayout(tab,[3 1],'RowHeight',{45,'2x','1x'},'Padding',[12 12 12 12]);
+message='局部明细：仅数据链—平台关联及其诊断，不含解包、盲区处理和输出组装。';
+if legacy_only
+    message=['旧日志未记录完整逐帧耗时，需重新仿真。当前仅展示分站单包关联耗时。 ' message];
+end
+uilabel(layout,'Text',message,'WordWrap','on','FontColor',[.45 .30 .10]);
+ax=uiaxes(layout,'Tag','PacketTimingAxes'); summary=uiaxes(layout,'Tag','PacketTimingSummaryAxes');
+if isempty(packets)
+    title(ax,'当前日志没有单包平台关联计时记录');
+    return;
+end
+ids=unique([packets.station_id],'sorted'); colors=lines(numel(ids));
+bars=zeros(numel(ids),2); hold(ax,'on');
+for k=1:numel(ids)
+    selected=packets([packets.station_id]==ids(k)); values=[selected.algo_time_ms];
+    plot(ax,[selected.arrival_time],values,'.-','Color',colors(k,:), ...
+        'LineWidth',1.1,'MarkerSize',8,'DisplayName',sprintf('GR%d',ids(k)));
+    [bars(k,1),bars(k,2)]=timing_summary(values);
+    fprintf('GR%d 单包关联: %d包，平均 %.3f ms，最大 %.3f ms\n',ids(k),numel(values),bars(k,1),bars(k,2));
+end
+hold(ax,'off'); grid(ax,'on'); legend(ax,'Location','best');
+xlabel(ax,'数据链报文到达时间（s）'); ylabel(ax,'单包关联耗时（ms）');
+title(ax,'各雷达站单包平台关联处理耗时（局部明细）');
+% 两列为均值和最大值；逐列作图也兼容只有一个雷达站时的MATLAB向量语义。
+hold(summary,'on');
+bar(summary,(1:numel(ids))-.18,bars(:,1),.32,'DisplayName','平均值');
+bar(summary,(1:numel(ids))+.18,bars(:,2),.32,'DisplayName','最大值');
+hold(summary,'off'); grid(summary,'on');
+xticks(summary,1:numel(ids));
+xticklabels(summary,arrayfun(@(id)sprintf('GR%d',id),ids,'UniformOutput',false));
+xlim(summary,[.4,numel(ids)+.6]); ylabel(summary,'耗时（ms）');
+title(summary,'分雷达站耗时摘要'); legend(summary,'Location','best');
+end
+
+function [average,peak] = timing_summary(values)
+% TIMING_SUMMARY 计算有限样本均值和最大值，供图表及命令行统一使用。
+% 输入：耗时ms向量；输出：两个ms标量。无有限样本时返回NaN，不用0代替缺测。
+values=values(isfinite(values));
+if isempty(values), average=NaN; peak=NaN; else, average=mean(values); peak=max(values); end
+end
+
+function metrics = normalize_packet_metrics(raw)
+% NORMALIZE_PACKET_METRICS 将新旧逐包关联记录规范化为固定字段。
 %
 % 输入：
-%   mat_file_path - t2tf_metrics_log.mat路径。
+%   raw - 原始struct数组；缺站号按GR1，缺到达时间按time，非法耗时记录跳过。
+%   耗时单位ms、仿真时间s；仅用于显示，不改变原日志或在线算法。
 %
 % 输出：
 %   metrics       - 字段固定的struct数组：arrival_time、sample_time、
 %                   station_id、packet_sequence、track_count和algo_time_ms。
-if isstring(mat_file_path) && isscalar(mat_file_path)
-    mat_file_path = char(mat_file_path);
-end
-if ~ischar(mat_file_path) || ~exist(mat_file_path, 'file')
-    error('T2TA:MissingTimingLog', '未找到耗时日志: %s。', ...
-        string(mat_file_path));
-end
-data = load(mat_file_path, 't2tf_eval_metrics');
-if ~isfield(data, 't2tf_eval_metrics') || ...
-        ~isstruct(data.t2tf_eval_metrics)
-    error('T2TA:InvalidTimingLog', ...
-        'MAT文件缺少struct变量t2tf_eval_metrics。');
-end
-raw = data.t2tf_eval_metrics;
 template = struct('arrival_time', NaN, 'sample_time', NaN, ...
     'station_id', 1, 'packet_sequence', 0, 'track_count', 0, ...
     'algo_time_ms', NaN);
@@ -143,26 +236,3 @@ if isfield(item, field_name)
 end
 end
 
-function value = percentile95(values)
-% PERCENTILE95 在不依赖Statistics Toolbox的条件下计算线性95百分位。
-%
-% 输入：
-%   values - 有限数值向量。
-%
-% 输出：
-%   value  - 线性插值95百分位；空输入返回NaN。
-values = sort(double(values(isfinite(values))));
-if isempty(values)
-    value = NaN;
-    return;
-end
-if numel(values) == 1
-    value = values(1);
-    return;
-end
-position = 1 + 0.95 * (numel(values) - 1);
-lower = floor(position);
-upper = ceil(position);
-weight = position - lower;
-value = values(lower) * (1 - weight) + values(upper) * weight;
-end

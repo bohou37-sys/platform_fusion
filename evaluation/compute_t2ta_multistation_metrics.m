@@ -29,14 +29,21 @@ function metrics = compute_t2ta_multistation_metrics(logs, meta, options)
 %       .system_target_time  跨站目标—采样时刻系统级清洁/污染/未融合统计；
 %       .error_episodes      连续确认错联事件段；
 %       .warnings            旧schema降级或信息不足提示。
+%   各级摘要的positive_confirmed_correct保存应关联目标中确认正确的整数数量，
+%   与end_to_end_correct_pct使用同一筛选，供展示原始分子而不从百分比反推。
 %
 % 核心口径：
 %   - 确认精度 = confirmed_correct/(confirmed_correct+confirmed_wrong)；
-%   - 端到端正确融合率 = confirmed_correct/positive_opportunities；
+%   - 端到端正确融合率 = positive_confirmed_correct/positive_opportunities；
 %   - 正机会错联率 = positive_confirmed_wrong/positive_opportunities；
 %   - 正确拒绝率 = correct_rejection/negative_opportunities；
 %   - 未收到报文不会产生事件，不能被推断为拒绝；
 %   - 同一站不同批号和不同站同号航迹始终按复合身份隔离。
+%   - 五类业务计数为confirmed_correct、confirmed_wrong、undetermined、
+%     correct_rejection、rejected_expected；undetermined仅合并两个待确认子类。
+%     unevaluable_total单列信息不足，不并入未确定；缺日志不补成任何判决。
+%   - 确认状态优先生效；机会存在性未知时不猜正/负机会，条件比率仅统计已知
+%     机会并返回覆盖提示。既有指标公式和1 s展示分箱不变。
 if nargin < 2 || isempty(meta)
     meta = struct();
 end
@@ -176,8 +183,9 @@ function [events, warnings] = normalize_events(logs, options)
 %                  形成完整的M/N和时间参数，不在本函数内重复读取。
 %
 % 输出：
-%   events   - 规范化事件数组；
-%   warnings - 字符元胞数组，记录旧单站回退、旧窗口字符串解析等降级行为。
+%   events   - 规范化事件数组，保留待确认正确/错误细分；
+%   warnings - 字符元胞数组，记录旧字段回退、存在性未知和判决标签不一致。
+%              时间单位s；缺失真值不可用其他候选或另一时刻的真值填补正式字段。
 template = normalized_event_template();
 events = repmat(template, 1, numel(logs));
 warnings = {};
@@ -191,12 +199,14 @@ if ~has_track
     warnings{end + 1} = '旧日志缺少station_track_id，使用ground_id兼容字段。';
 end
 if ~has_outcome
-    warnings{end + 1} = '旧日志缺少decision_outcome，已按窗口与状态降级重构。';
+    warnings{end + 1} = '旧日志缺少decision_outcome，已按确认状态与真值字段重构。';
 end
 
 % 旧日志在rejected帧可能只保留窗口字符串，需要按复合成员记住最近一次明确
 % 分配的平台真值。新schema不依赖该回溯路径。
 last_platform_true = containers.Map('KeyType', 'char', 'ValueType', 'double');
+last_platform_id = containers.Map('KeyType', 'char', 'ValueType', 'double');
+outcome_mismatch_count = 0;
 order_basis = arrayfun(@event_arrival_time, logs);
 station_basis = arrayfun(@event_station_id, logs);
 sequence_basis = arrayfun(@event_packet_sequence, logs);
@@ -223,23 +233,36 @@ for order_index = 1:numel(original_order)
     item.association_stage = event_association_stage(event);
     item.assignment_method = event_assignment_method(event);
     item.confirmed = event_confirmed(event, options.window_m);
-    item.expected_platform_present = ...
-        event_expected_platform_present(event, item.status);
+    [item.expected_platform_present, item.expected_platform_known] = ...
+        event_expected_platform_present(event);
 
     identity_key = sprintf('S%d_T%d', item.station_id, ...
         item.station_track_id);
     if item.platform_id > 0 && item.platform_true_id > 0
         last_platform_true(identity_key) = item.platform_true_id;
+        last_platform_id(identity_key) = item.platform_id;
     end
-    if item.effective_platform_true_id <= 0 && item.confirmed && ...
+    if ~isfield(event, 'effective_platform_true_id') && ...
+            item.effective_platform_true_id <= 0 && item.confirmed && ...
             isKey(last_platform_true, identity_key)
-        item.effective_platform_true_id = last_platform_true(identity_key);
+        if item.effective_platform_id <= 0 || ...
+                item.effective_platform_id == last_platform_id(identity_key)
+            item.effective_platform_true_id = last_platform_true(identity_key);
+            if ~isfield(event, 'effective_platform_id')
+                item.effective_platform_id = last_platform_id(identity_key);
+            end
+        end
     end
-    if item.effective_platform_id <= 0 && item.confirmed && item.platform_id > 0
+    if ~isfield(event, 'effective_platform_id') && ...
+            item.effective_platform_id <= 0 && item.confirmed && item.platform_id > 0
         item.effective_platform_id = item.platform_id;
     end
 
-    item.outcome = event_outcome(event, item);
+    item.outcome = event_outcome(item);
+    recorded_outcome = text_field(event, 'decision_outcome', '');
+    if ~isempty(recorded_outcome) && ~strcmp(recorded_outcome, item.outcome)
+        outcome_mismatch_count = outcome_mismatch_count + 1;
+    end
     if strcmp(options.time_basis, 'sample')
         item.analysis_time = item.sample_time;
     else
@@ -247,13 +270,25 @@ for order_index = 1:numel(original_order)
     end
     events(order_index) = item;
 end
+unknown_opportunities = sum(~[events.expected_platform_known]);
+if unknown_opportunities > 0
+    warnings{end + 1} = sprintf( ...
+        '有%d条事件缺少合法平台存在标志，正/负机会比率仅统计已知机会，无法完整评价。', ...
+        unknown_opportunities);
+end
+if outcome_mismatch_count > 0
+    warnings{end + 1} = sprintf( ...
+        '有%d条decision_outcome与生效确认/真值字段不一致，按字段重算；信息不足保留不可评价。', ...
+        outcome_mismatch_count);
+end
 end
 
 function item = normalized_event_template()
 % NORMALIZED_EVENT_TEMPLATE 返回多站统计内部事件的字段与默认值。
 %
 % 输入为空；输出标量struct。所有正式/旧事件先转换成该结构再参与统计，保证
-% 空数组、纵向筛选和事件段追加时字段顺序一致。
+% 空数组、纵向筛选和事件段追加时字段顺序一致。expected_platform_known=false
+% 表示存在性未知，此时expected_platform_present占位值false不得算作负机会。
 item = struct('arrival_time', NaN, 'sample_time', NaN, ...
     'analysis_time', NaN, 'station_id', 1, 'station_track_id', -1, ...
     'ground_id', -1, 'packet_sequence', 0, 'true_id', -1, ...
@@ -261,42 +296,43 @@ item = struct('arrival_time', NaN, 'sample_time', NaN, ...
     'effective_platform_id', -1, 'effective_platform_true_id', -1, ...
     'status', '', 'association_stage', 'platform', ...
     'assignment_method', '', 'confirmed', false, ...
-    'expected_platform_present', true, 'outcome', 'unevaluable');
+    'expected_platform_present', false, 'expected_platform_known', false, ...
+    'outcome', 'unevaluable');
 end
 
-function outcome = event_outcome(event, item)
-% EVENT_OUTCOME 优先读取schema v3类别，否则按旧字段重构同一语义。
+function outcome = event_outcome(item)
+% EVENT_OUTCOME 按生效确认优先原则生成互斥的滑窗评价类别。
 %
-% 输入原始事件和已规范化基础字段item；输出一个互斥类别。正式合法类别直接
-% 使用，旧日志才根据最终确认、状态、真值及正/负机会推导。
-outcome = '';
-if isfield(event, 'decision_outcome')
-    outcome = text_scalar(event.decision_outcome, '');
-end
-valid = {'confirmed_correct', 'confirmed_wrong', 'confirmed_unknown', ...
-    'establishing_correct', 'establishing_wrong', 'rejected_expected', ...
-    'correct_rejection', 'unevaluable'};
-if any(strcmp(outcome, valid))
-    return;
-end
+% 输入：item为规范化事件，无物理单位。输出：六个细分业务类别之一，或
+% confirmed_unknown/unevaluable诊断类别。先判断当前生效关系，已确认事件不能
+% 因本帧status=rejected而落入拒绝；无生效关系时才评价本帧候选和未分配结果。
+% 待确认正确/错误由调用方合并为未确定。真值、绑定身份或存在标志缺失时不猜测，
+% 不把历史正式未知值替换为当前候选真值；原decision_outcome仅用于一致性核验。
+outcome = 'unevaluable';
 if item.confirmed
-    if item.effective_platform_true_id == item.true_id && item.true_id > 0
-        outcome = 'confirmed_correct';
-    elseif item.effective_platform_true_id > 0
-        outcome = 'confirmed_wrong';
-    else
+    if item.true_id <= 0 || item.effective_platform_id <= 0 || ...
+            item.effective_platform_true_id <= 0
         outcome = 'confirmed_unknown';
+    elseif item.effective_platform_true_id == item.true_id
+        outcome = 'confirmed_correct';
+    else
+        outcome = 'confirmed_wrong';
     end
-elseif strcmp(item.status, 'correct')
-    outcome = 'establishing_correct';
-elseif strcmp(item.status, 'false_alarm')
-    outcome = 'establishing_wrong';
-elseif strcmp(item.status, 'rejected') && item.expected_platform_present
-    outcome = 'rejected_expected';
-elseif strcmp(item.status, 'rejected')
-    outcome = 'correct_rejection';
-else
-    outcome = 'unevaluable';
+elseif any(strcmp(item.status, {'correct', 'false_alarm'}))
+    if item.true_id > 0 && item.platform_id > 0 && item.platform_true_id > 0
+        if item.platform_true_id == item.true_id
+            outcome = 'establishing_correct';
+        else
+            outcome = 'establishing_wrong';
+        end
+    end
+elseif strcmp(item.status, 'rejected') && item.platform_id <= 0 && ...
+        item.true_id > 0 && item.expected_platform_known
+    if item.expected_platform_present
+        outcome = 'rejected_expected';
+    else
+        outcome = 'correct_rejection';
+    end
 end
 end
 
@@ -311,6 +347,10 @@ function summary = summarize_events(events, identity_value)
 %   summary        - 计数、正/负机会数及主要比率的标量struct。字段
 %                    positive_confirmed_wrong专指“本来存在正确平台匹配机会，
 %                    但最终确认到错误平台”的事件，避免与全部确认错联混淆。
+%                    undetermined只合并待确认两类；unevaluable_total合计两种
+%                    信息不足。正/负机会仅包含存在性已知事件，未知数单列。
+%                    positive_confirmed_correct是正确关联率的原始整数分子，
+%                    只包含存在性已知且应关联的确认正确事件，不等于全部确认正确。
 summary = summary_template();
 summary.identity = identity_value;
 if isempty(events), return; end
@@ -324,20 +364,27 @@ summary.establishing_wrong = sum(strcmp(outcomes, 'establishing_wrong'));
 summary.rejected_expected = sum(strcmp(outcomes, 'rejected_expected'));
 summary.correct_rejection = sum(strcmp(outcomes, 'correct_rejection'));
 summary.unevaluable = sum(strcmp(outcomes, 'unevaluable'));
-expected = [events.expected_platform_present];
+summary.undetermined = summary.establishing_correct + summary.establishing_wrong;
+summary.unevaluable_total = summary.confirmed_unknown + summary.unevaluable;
+known = [events.expected_platform_known];
+expected = known & [events.expected_platform_present];
+negative = known & ~[events.expected_platform_present];
 summary.positive_opportunities = sum(expected);
-summary.negative_opportunities = sum(~expected);
+summary.negative_opportunities = sum(negative);
+summary.unknown_opportunities = sum(~known);
 summary.evaluable_events = summary.total_events - ...
     summary.confirmed_unknown - summary.unevaluable;
+summary.positive_confirmed_correct = sum( ...
+    expected & strcmp(outcomes, 'confirmed_correct'));
 summary.positive_confirmed_wrong = sum( ...
     expected & strcmp(outcomes, 'confirmed_wrong'));
 summary.negative_confirmed_wrong = sum( ...
-    ~expected & strcmp(outcomes, 'confirmed_wrong'));
+    negative & strcmp(outcomes, 'confirmed_wrong'));
 summary.confirmed_precision_pct = safe_percent( ...
     summary.confirmed_correct, ...
     summary.confirmed_correct + summary.confirmed_wrong);
 summary.end_to_end_correct_pct = safe_percent( ...
-    sum(strcmp(outcomes(expected), 'confirmed_correct')), ...
+    summary.positive_confirmed_correct, ...
     summary.positive_opportunities);
 summary.positive_confirmed_wrong_pct = safe_percent( ...
     summary.positive_confirmed_wrong, ...
@@ -354,11 +401,16 @@ end
 function summary = summary_template()
 % SUMMARY_TEMPLATE 返回统一统计摘要的字段、顺序和零值默认。
 %
-% 输入为空；输出标量struct。比率默认NaN表示尚无合法分母，不能预设为0%。
+% 输入为空；输出标量struct。比率单位%，默认NaN表示没有合法分母。
+% 五类业务计数与unevaluable_total之和为total_events；细分类别继续保留。
+% unknown_opportunities是与业务分类交叉的机会诊断，不再加进判决总数。
+% positive_confirmed_correct默认0，显式保存原始分子，不改变空分母NaN行为。
 summary = struct('identity', 0, 'total_events', 0, ...
     'evaluable_events', 0, ...
     'positive_opportunities', 0, 'negative_opportunities', 0, ...
+    'unknown_opportunities', 0, 'undetermined', 0, 'unevaluable_total', 0, ...
     'confirmed_correct', 0, 'confirmed_wrong', 0, ...
+    'positive_confirmed_correct', 0, ...
     'positive_confirmed_wrong', 0, 'negative_confirmed_wrong', 0, ...
     'confirmed_unknown', 0, 'establishing_correct', 0, ...
     'establishing_wrong', 0, 'rejected_expected', 0, ...
@@ -708,17 +760,30 @@ end
 function value = event_effective_platform_id(event)
 % EVENT_EFFECTIVE_PLATFORM_ID 读取本包结算后生效平台批号，兼容旧当前分配。
 %
-% 正式字段存在时即使为-1也保持其语义；仅字段缺失/非法时回退platform_id。
-value = numeric_scalar(event, 'effective_platform_id', NaN);
-if ~isfinite(value), value = event_platform_id(event); end
+% 输入单事件；输出生效平台批号，无量纲，未知返回-1。正式字段存在时保持
+% 未知语义，非法值也不回填候选；仅缺失该字段的旧日志才回退platform_id。
+if isfield(event, 'effective_platform_id')
+    value = numeric_scalar(event, 'effective_platform_id', -1);
+else
+    value = event_platform_id(event);
+end
 end
 
 function value = event_effective_platform_true_id(event)
 % EVENT_EFFECTIVE_PLATFORM_TRUE_ID 读取生效平台真值，兼容旧当前平台真值。
 %
-% 输入单事件；输出真值ID。旧日志缺失正式字段时回退platform_true_id。
-value = numeric_scalar(event, 'effective_platform_true_id', NaN);
-if ~isfinite(value) || value <= 0, value = event_platform_true_id(event); end
+% 输入单事件；输出生效平台真值ID或未知-1。正式字段存在时保留未知含义，
+% 不能把当前候选平台的真值偷换为生效平台真值；缺字段的旧日志只有候选批号
+% 与生效批号一致时才允许兼容回退，否则保留未知并由身份匹配的历史回溯处理。
+if isfield(event, 'effective_platform_true_id')
+    value = numeric_scalar(event, 'effective_platform_true_id', -1);
+else
+    value = -1;
+    effective_id = event_effective_platform_id(event);
+    if effective_id > 0 && effective_id == event_platform_id(event)
+        value = event_platform_true_id(event);
+    end
+end
 end
 
 function value = event_status(event)
@@ -771,19 +836,23 @@ window_text = text_field(event, 'window_str', '');
 confirmed = numel(strfind(window_text, char(9989))) >= window_m;
 end
 
-function value = event_expected_platform_present(event, status)
-% EVENT_EXPECTED_PLATFORM_PRESENT 读取正/负关联机会；旧日志按历史埋点边界回退。
+function [value, known] = event_expected_platform_present(event)
+% EVENT_EXPECTED_PLATFORM_PRESENT 严格读取采样时刻历史平台存在性。
 %
-% 输入单事件及规范化状态；输出逻辑值。旧schema未记录负机会，因此统一返回
-% true并由warnings提示正确拒绝率不可恢复。
+% 输入为单条事件，输出value/known两个无量纲logical标量。仅接受logical或
+% 实数0/1标量；缺失、字符串、空值及其他数值返回known=false，value只作占位。
+% 不从拒绝状态或旧schema假定正/负机会，调用方必须用known屏蔽未知的分母。
+value = false;
+known = false;
 if isfield(event, 'expected_platform_present')
-    [value, valid] = logical_scalar(event.expected_platform_present);
-    if valid, return; end
+    candidate = event.expected_platform_present;
+    if (islogical(candidate) || isnumeric(candidate)) && isscalar(candidate) && ...
+            isreal(candidate) && isfinite(candidate) && ...
+            (candidate == 0 || candidate == 1)
+        value = logical(candidate);
+        known = true;
+    end
 end
-% schema v2只为“平台中存在对应目标”的未分配成员记录rejected；已分配事件
-% 也按正机会处理。这一回退不能评估旧日志的正确拒绝率，调用方会收到warning。
-value = true;
-if isempty(status), value = true; end
 end
 
 function value = numeric_scalar(event, field_name, fallback)

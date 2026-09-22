@@ -1,6 +1,6 @@
-function [blind_tracks, association_db, rx_tracks, next_blind_id, step_diagnostics] = ...
+function [blind_tracks, association_db, rx_tracks, next_blind_id, step_diagnostics, competition_state] = ...
     update_blind_track_bank(blind_tracks, association_db, rx_tracks, ...
-    platform_association_db, next_blind_id, current_time, options)
+    platform_association_db, next_blind_id, current_time, options, competition_state, station_reports)
 % UPDATE_BLIND_TRACK_BANK 更新多数据链共享的唯一盲区体系航迹库。
 %
 % =========================================================================
@@ -72,6 +72,21 @@ function [blind_tracks, association_db, rx_tracks, next_blind_id, step_diagnosti
 % update_platform_blind_handover负责；本函数只维持被接管航迹的内部影子状态，
 % 不负责磁盘保存，也不修改平台航迹运动状态。
 
+% 新接口必须保存第6输出competition_state并在下一步作为第8输入传回；
+% 第9输入为本步每站最新报文头（含空心跳），时间s、序号严格递增。
+% 旧7输入调用保留legacy_direct行为，不能无状态地启用持续证据。
+% 不改变新生完整一致性聚类和最佳来源算法；新模式只结算已存在盲区的归属。
+use_competition = nargin >= 8 && ~strcmp(options.blind_assoc.assignment_mode,'legacy_direct');
+if nargin < 8, competition_state=struct(); end
+if nargin < 9, station_reports=struct([]); end
+if nargin>=8 && isfield(competition_state,'bank_assignment_mode')
+    assert(strcmp(competition_state.bank_assignment_mode,options.blind_assoc.assignment_mode), ...
+        'BlindAssociation:CompetitionPolicyChanged','更改盲区关联模式必须重置运行状态。');
+end
+if use_competition
+    assert(nargout>=6,'BlindAssociation:MissingRuntimeOutput', ...
+        '盲区竞争模式必须保存第6输出，禁止丢弃连续证据运行态。');
+end
 validate_blind_inputs(blind_tracks, association_db, rx_tracks, ...
     next_blind_id, current_time, options);
 association_db = ensure_blind_association_health_fields(association_db);
@@ -95,13 +110,31 @@ fresh_members = make_predicted_members( ...
 % 冻结预测库是本步所有雷达站共同读取的只读基准。后续各站关联循环只保存
 % 分配结果，绝不在循环中用某一站报告提前改写blind_tracks。
 frozen_tracks = make_frozen_blind_predictions(blind_tracks, current_time);
-[association_db, direct_revalidation_summary] = ...
-    revalidate_confirmed_blind_associations(association_db, ...
-    fresh_members, frozen_tracks, current_time, blind_options);
-[assignments, matched_member_mask] = associate_members_by_station( ...
-    fresh_members, frozen_tracks, association_db, gate_threshold);
-candidate_pairs = build_blind_candidate_diagnostics( ...
-    fresh_members, frozen_tracks, association_db, assignments, gate_threshold);
+competition_diagnostics = struct([]);
+if use_competition
+    [association_db, competition_state, assignments, matched_member_mask, ...
+        fresh_members, competition_diagnostics, direct_revalidation_summary] = ...
+        compete_blind_members(fresh_members, frozen_tracks, association_db, ...
+        competition_state, station_reports, current_time, options);
+    % 已有平台确认支持的影子成员即使被释放也不能另建独立盲区重影。
+    for k=1:numel(fresh_members)
+        if has_confirmed_platform_member(platform_association_db, ...
+                fresh_members(k).station_id, fresh_members(k).station_track_id)
+            matched_member_mask(k)=true;
+        end
+    end
+else
+    [association_db, direct_revalidation_summary] = ...
+        revalidate_confirmed_blind_associations(association_db, ...
+        fresh_members, frozen_tracks, current_time, blind_options);
+    [assignments, matched_member_mask] = associate_members_by_station( ...
+        fresh_members, frozen_tracks, association_db, gate_threshold);
+end
+candidate_pairs = struct([]);
+if ~use_competition || ~strcmp(blind_options.diagnostic_level,'summary')
+    candidate_pairs = build_blind_candidate_diagnostics( ...
+        fresh_members, frozen_tracks, association_db, assignments, gate_threshold);
+end
 
 % 对不能归属任何既有盲区航迹的新成员执行跨站完整一致性聚类。同一簇内
 % 每站最多一个成员，且任意两个成员都必须通过6维一致性门限，避免链式误合并。
@@ -141,12 +174,24 @@ end
 
 % 统一结算全部站的分配结果。到此刻冻结预测仍未被任何站修改，因此结果只
 % 取决于输入状态和确定性平局规则，不取决于GR1/GR2/GR3/GR4处理先后。
-[blind_tracks, association_db] = settle_blind_assignments( ...
-    blind_tracks, association_db, assignments, fresh_members, ...
-    current_time, window_m, window_n);
-association_db = penalize_unmaintained_blind_hypotheses( ...
-    association_db, assignments, fresh_members, current_time, ...
-    window_m, window_n);
+if use_competition
+    % 既有关系已经由竞争状态机结算。仅新生簇推首次M/N，防止同包重复投票。
+    newborn = assignments(strcmp({assignments.assignment_method},'newborn_cluster'));
+    [blind_tracks, association_db] = settle_blind_assignments( ...
+        blind_tracks, association_db, newborn, fresh_members, ...
+        current_time, window_m, window_n);
+    for k=1:numel(assignments)
+        index=find([blind_tracks.id]==assignments(k).blind_track_id,1);
+        if ~isempty(index), blind_tracks(index).last_update_time=current_time; end
+    end
+else
+    [blind_tracks, association_db] = settle_blind_assignments( ...
+        blind_tracks, association_db, assignments, fresh_members, ...
+        current_time, window_m, window_n);
+    association_db = penalize_unmaintained_blind_hypotheses( ...
+        association_db, assignments, fresh_members, current_time, ...
+        window_m, window_n);
+end
 
 % 先清理失效账本，再从确认账本重建成员列表。账本超时与体系航迹删除超时
 % 分开：成员可在5s后退出，体系ID仍可滑行保留到10s，支持短时断链恢复。
@@ -176,6 +221,11 @@ step_diagnostics = build_blind_step_diagnostics( ...
     newborn_track_count, deleted_ids, direct_revalidation_summary, ...
     frozen_tracks, candidate_pairs, newborn_cluster_diagnostics, ...
     track_transitions);
+step_diagnostics.competition = competition_diagnostics;
+if use_competition
+    competition_state = prune_blind_competition_state(competition_state, association_db);
+end
+if nargin>=8,competition_state.bank_assignment_mode=options.blind_assoc.assignment_mode;end
 end
 
 function validate_blind_inputs(blind_tracks, association_db, rx_tracks, ...
@@ -236,12 +286,15 @@ function association_db = ensure_blind_association_health_fields(association_db)
 %     作为last_valid_time；旧候选初始化为tentative；
 %   - 空旧模板直接替换成当前0×1模板，防止后续追加新条目时出现MATLAB结构体
 %     字段不一致；
-%   - 本函数不执行复核、不改变confirmed，也不清空任何历史M/N窗口。
+%   - 缺失关系版本/确认原因补0和空字符；旧在线运行需reset，兼容补齐仅用于
+%     旧直分配调用或离线测试。本函数不执行复核、不改变confirmed和M/N窗口。
 if isempty(association_db)
     association_db = repmat(blind_association_entry_template(0), 0, 1);
     return;
 end
 
+if ~isfield(association_db,'relation_epoch'),[association_db.relation_epoch]=deal(0);end
+if ~isfield(association_db,'confirmation_reason'),[association_db.confirmation_reason]=deal('');end
 if ~isfield(association_db, 'health_state')
     [association_db.health_state] = deal('tentative');
 end
@@ -385,8 +438,10 @@ function members = make_predicted_members(rx_tracks, indices, association_time)
 % 输入：rx_tracks、所选下标和association_time(s)。输出结构数组包含原缓存
 % 下标、复合身份、6维预测状态及6×6预测协方差。CV外推只做时间对齐，不是
 % 跨站状态融合；协方差使用F*P*F'传播，不混入其他雷达站信息。
+% packet_sequence复制接收缓存的实际报文序号；缺失时为0，竞争接口拒绝使用。
 template = struct('rx_index', 0, 'station_id', 0, ...
     'station_track_id', 0, 'sample_time', NaN, 'last_rx_time', NaN, ...
+    'packet_sequence', 0, ...
     'state', nan(6, 1), 'cov', nan(6), 'source', '', ...
     'target_id_true', -1);
 members = repmat(template, numel(indices), 1);
@@ -398,6 +453,9 @@ for member_index = 1:numel(indices)
     members(member_index).station_id = rx.station_id;
     members(member_index).station_track_id = rx.station_track_id;
     members(member_index).sample_time = rx.sample_time;
+    if isfield(rx,'last_sequence_number')
+        members(member_index).packet_sequence = rx.last_sequence_number;
+    end
     members(member_index).last_rx_time = rx.last_rx_time;
     members(member_index).state = state;
     members(member_index).cov = covariance;
@@ -1723,7 +1781,8 @@ function entry = blind_association_entry_template(window_n)
 % BLIND_ASSOCIATION_ENTRY_TEMPLATE 创建字段稳定的盲区归属账本条目。
 %
 % 输入window_n为M/N逻辑窗口长度；允许0，仅用于生成字段正确的空兼容模板。
-% 输出含复合成员身份、盲区ID、M/N状态、时间计数以及确认直分配健康字段。
+% 输出含复合成员身份、盲区ID、M/N状态、时间计数及健康字段；
+% relation_epoch/confirmation_reason用于隔离新旧竞争证据和解释建立原因。
 % 默认条目为tentative，所有诊断时间和距离使用NaN表示尚未发生。
 if ~isnumeric(window_n) || ~isscalar(window_n) || ...
         ~isfinite(window_n) || window_n < 0 || window_n ~= round(window_n)
@@ -1739,7 +1798,7 @@ entry = struct('station_id', 0, 'station_track_id', 0, ...
     'last_validation_time', NaN, 'last_valid_time', NaN, ...
     'last_validation_d2', NaN, 'last_position_gap_m', NaN, ...
     'last_break_time', NaN, 'last_break_reason', '', ...
-    'direct_break_count', 0);
+    'direct_break_count', 0, 'relation_epoch', 0, 'confirmation_reason', '');
 end
 
 function assignment = blind_assignment_template()

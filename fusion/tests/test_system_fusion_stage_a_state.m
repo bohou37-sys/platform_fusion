@@ -1,5 +1,8 @@
 function test_system_fusion_stage_a_state()
 %TEST_SYSTEM_FUSION_STAGE_A_STATE 验证多数据链正式版阶段A状态与数据契约。
+% 输入/输出：无；构造确定性配置并断言初始化结构，不运行仿真或写正式结果。
+% 单位：链路时延和保存间隔s，门限无量纲，位置m；异常配置由对应断言验证。
+% 边界：正式状态schema与外发报文schema独立演进，状态新增字段不改变外发接口。
 project_root = fileparts(fileparts(fileparts(mfilename('fullpath'))));
 addpath(fullfile(project_root, 'fusion'), '-begin');
 
@@ -13,7 +16,15 @@ end
 sim_config = struct('ground_radars', radars);
 
 state = init_system_fusion_state(sim_config);
-assert(state.schema_version == 7, '正式状态schema_version必须为7。');
+assert(state.schema_version == 11, '正式状态schema_version必须为11。');
+% schema v11盲区策略与运行状态独立于平台配置，默认启用动态保护和冲突抑制。
+assert(isfield(state,'blind_competition_state')&&isfield(state,'blind_output_state'));
+assert(strcmp(state.options.blind_assoc.assignment_mode,'guarded_competition')&& ...
+    strcmp(state.options.blind_assoc.confirmed_weight_mode,'age')&& ...
+    state.options.blind_assoc.confirmed_weight_floor==0.5&& ...
+    state.options.blind_assoc.confirmed_weight_time_s==50&& ...
+    state.options.blind_assoc.switch_confirm_count==3&& ...
+    state.options.blind_assoc.suppress_conflict_output);
 assert(state.options.datalink_interval_s == 1, ...
     '正式数据链发送间隔默认值必须为1s。');
 assert(state.options.result_save_interval_s == 1, ...

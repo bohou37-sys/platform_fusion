@@ -1,5 +1,5 @@
 function system_tracks = assemble_blind_system_tracks( ...
-    blind_tracks, blind_association_db, platform_association_db, current_time)
+    blind_tracks, blind_association_db, platform_association_db, current_time, suppress_conflict)
 % ASSEMBLE_BLIND_SYSTEM_TRACKS 从权威盲区体系航迹库构造唯一对外输出。
 %
 % =========================================================================
@@ -17,8 +17,9 @@ function system_tracks = assemble_blind_system_tracks( ...
 %   blind_association_db   - 数据链成员—盲区体系航迹归属账本；
 %   platform_association_db- 平台关联账本。阶段F为保持公开函数签名以及既有
 %                            测试/调用代码兼容而保留该输入，但它不再直接控制
-%                            输出抑制；正式权威只来自track.platform_owned；
+%                            输出抑制；权威来自platform_owned与ownership_status；
 %   current_time           - 当前体系融合输出时刻，单位s。
+%   suppress_conflict      - 可选逻辑标量，默认true；冲突时仅隐藏输出，不改内部库。
 %
 % =========================================================================
 % 三、输出字段语义
@@ -45,8 +46,13 @@ function system_tracks = assemble_blind_system_tracks( ...
 % 单帧候选或M/N未确认时，盲区航迹仍正常发布；接管期间只是隐藏输出，内部
 % blind_track_id、成员、运动状态和属性仍继续影子维护。平台确认支持消失后，
 % 所有权状态机把platform_owned恢复false，本函数将在同一步以原ID重新发布。
+% ownership_status='conflict'且抑制开启时暂停独立输出；冲突解除后仍按原ID和
+% 生命周期规则决定发布，不强行选择平台所有者，也不复活已删除航迹。
 % 函数不读取rx_link_tracks、雷达站坐标或原始量测，不修改输入库，不保存文件。
 
+if nargin<5,suppress_conflict=true;end
+assert(islogical(suppress_conflict)&&isscalar(suppress_conflict), ...
+    'BlindAssociation:InvalidSuppression','冲突输出抑制必须为逻辑标量。');
 if ~isstruct(blind_tracks) || ~isstruct(blind_association_db) || ...
         ~isstruct(platform_association_db)
     error('assemble_blind_system_tracks:InvalidInputType', ...
@@ -73,6 +79,10 @@ for ordered_index = order
         continue;
     end
     if isfield(track, 'platform_owned') && logical(track.platform_owned)
+        continue;
+    end
+    if suppress_conflict && isfield(track,'ownership_status') && ...
+            strcmp(track.ownership_status,'conflict')
         continue;
     end
     if numel(track.state) ~= 6 || ~all(isfinite(track.state(:))) || ...

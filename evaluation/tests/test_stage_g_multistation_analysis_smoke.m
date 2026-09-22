@@ -5,6 +5,12 @@ function test_stage_g_multistation_analysis_smoke()
 %   在临时结果目录构造四站同批号、同物理目标的最小schema v3日志，依次打开
 %   地面跟踪、T2TA过程、正确率和算法耗时界面，并检查每个正式图窗名称唯一
 %   存在。该测试用于捕获UI布局、复合身份Map和旧/新字段规范化的运行期错误。
+%   滑窗正确率页另验证五类计数、零值图例、不可评价灰柱、非连续站号和按漏
+%   关联排序；其他分析入口继续使用原有独立展示口径，避免跨窗口连带改动。
+%   顶部及曲线验证应关联目标正确关联率、错联率、漏关联率；漏关联不合并
+%   未确定。页首精简诊断描述后，灰柱和明细仍保留信息不足的原计数。
+%   切换总体/真实站号分页时检查四卡、原始分子分母和范围标题同步变化，并
+%   验证明细/说明页恢复总体口径，删除摘要后两幅图直接占用两行布局。
 %
 % 输入：
 %   无。测试数据全部在函数内生成。
@@ -179,6 +185,7 @@ for axis_index = 1:numel(station_axes)
 end
 assert(all(strcmp(get(station_sliders, 'Enable'), 'off')), ...
     '总时长不足30 s时，单站时间滑块应保留但禁用。');
+visit_t2ta_station_tabs(station_axes);
 window_annotations = findall(t2ta_figure, 'Tag', 'T2TAWindowAnnotation');
 assert(numel(findall(t2ta_figure, 'Tag', 'T2TADecisionMarker')) == 5 && ...
     numel(window_annotations) == 5, ...
@@ -209,6 +216,7 @@ macro_axis.ButtonDownFcn(macro_axis, struct( ...
 drawnow;
 assert(~isgraphics(stale_refresh_probe), ...
     '目标切换后必须删除上一目标留下的隐藏辅助图元。');
+visit_t2ta_station_tabs(station_axes);
 target8_markers = findall(t2ta_figure, 'Tag', 'T2TADecisionMarker');
 assert(numel(target8_markers) == 1 && strcmp(target8_markers.Marker, 'x'), ...
     '平台侧涉及T8的事件必须进入T8页面，并统一显示为错联红叉。');
@@ -251,8 +259,9 @@ assert(isempty(dropdowns), ...
 labels = findall(rate_figure, 'Type', 'uilabel');
 label_text = string({labels.Text});
 assert(~any(contains(label_text, '固定1 s口径：')) && ...
-    ~any(strcmp(label_text, '时间语义')), ...
-    '正确率界面顶部不得保留橘黄色口径说明或时间语义标签。');
+    ~any(strcmp(label_text, '时间语义')) && ...
+    ~any(contains(label_text, '统计聚合间隔')), ...
+    '顶部不得保留时间选择或统计聚合间隔说明。');
 
 legend_items = findall(rate_figure, 'Type', 'Legend');
 legend_labels = strings(0, 1);
@@ -260,11 +269,11 @@ for legend_index = 1:numel(legend_items)
     current_labels = string(legend_items(legend_index).String);
     legend_labels = [legend_labels; current_labels(:)]; %#ok<AGROW>
 end
-assert(any(strcmp(legend_labels, '门限拒绝')), ...
-    '正确率窗口应把全部未分配事件统一显示为“门限拒绝”。');
-assert(~any(strcmp(legend_labels, '正确拒绝')) && ...
-    ~any(strcmp(legend_labels, '应关联但拒绝')), ...
-    '正确率窗口不应继续把拒绝事件拆成两个真值类别。');
+five_names = {'确认正确', '确认错联', '未确定', '正确拒绝', '漏关联'};
+assert(all(ismember(string(five_names), legend_labels)) && ...
+    ~any(ismember(legend_labels, ["启动期", "门限拒绝", "不可评价"])), ...
+    '滑窗正确率窗口应固定显示五类，包括当前为0的漏关联，不应凭空显示不可评价。');
+assert_window_bars(rate_figure, [2 1 1 1 0], 5);
 
 tables = findall(rate_figure, 'Type', 'uitable');
 table_headers = strings(0, 1);
@@ -272,15 +281,206 @@ for table_index = 1:numel(tables)
     current_headers = string(tables(table_index).ColumnName);
     table_headers = [table_headers; current_headers(:)]; %#ok<AGROW>
 end
-assert(any(strcmp(table_headers, '门限拒绝')) && ...
-    ~any(strcmp(table_headers, '应关联但拒绝')), ...
-    '分目标明细表必须与趋势图统一使用“门限拒绝”口径。');
+assert(all(ismember(string(five_names), table_headers)) && ...
+    ~any(strcmp(table_headers, '门限拒绝')), ...
+    '分目标明细表必须与趋势图统一使用五类判决。');
 
 assert(any(contains(label_text, '关联判决总数')) && ...
     ~any(contains(label_text, '统计事件总数')), ...
     '顶部指标应直接命名为“关联判决总数”。');
+assert(any(contains(label_text, sprintf('应关联目标正确关联率\n50.0%%'))) && ...
+    any(contains(label_text, sprintf('应关联目标错联率\n25.0%%'))) && ...
+    any(contains(label_text, sprintf('应关联目标漏关联率\n0.0%%'))) && ...
+    ~any(contains(label_text, '确认关联精度')), ...
+    '三项比率须使用应关联目标分母；剩余25%%为未确定，不能计入漏关联。');
+
+trend_layouts = findall(rate_figure, 'Tag', 'T2TAWindowTrendLayout');
+assert(numel(trend_layouts) == 5 && ...
+    all(arrayfun(@(layout) numel(layout.RowHeight) == 2 && ...
+    numel(findall(layout, 'Type', 'axes')) == 2 && ...
+    isempty(findall(layout, 'Type', 'uilabel')), trend_layouts)), ...
+    '总体和各站必须仅保留两幅图的布局行，不应留下摘要占位。');
+select_and_assert_kpis(rate_figure, '总体时间趋势', '总体', ...
+    5, [2 1 0], 4, [50 25 0]);
+select_and_assert_kpis(rate_figure, 'GR3 时间趋势', 'GR3', ...
+    1, [0 0 0], 1, [0 0 0]);
+select_and_assert_kpis(rate_figure, 'GR1 时间趋势', 'GR1', ...
+    2, [1 0 0], 1, [100 0 0]);
+select_and_assert_kpis(rate_figure, 'GR4 时间趋势', 'GR4', ...
+    1, [0 1 0], 1, [0 100 0]);
+for page = {'分目标异常排序', '确认错联事件段', '统计口径说明', '总体时间趋势'}
+    select_and_assert_kpis(rate_figure, 'GR2 时间趋势', 'GR2', ...
+        1, [1 0 0], 1, [100 0 0]);
+    select_and_assert_kpis(rate_figure, page{1}, '总体', ...
+        5, [2 1 0], 4, [50 25 0]);
+end
+
+% 仅为滑窗窗口另建两站非连续编号夹具，避免影响前面其他分析器的既有断言。
+close(rate_figure);
+t2tf_micro_logs = window_category_fixture(event_template);
+save(micro_file, 't2tf_micro_logs', 't2tf_micro_log_meta');
+T2TA_Correct_associationate_rate(micro_file);
+drawnow;
+rate_figure = findall(groot, 'Type', 'figure', 'Name', ...
+    '体系级滑窗关联正确率（多雷达站）');
+rate_tabs = findall(rate_figure, 'Type', 'uitab');
+assert(numel(rate_tabs) == 6 && ...
+    all(ismember({'GR2 时间趋势', 'GR5 时间趋势'}, {rate_tabs.Title})), ...
+    '实际站号应由日志驱动，不能按元数据硬编码GR1到GR4。');
+assert_window_bars(rate_figure, [2 1 2 2 1], 3);
+gray_bars = findall(rate_figure, 'Type', 'Bar', 'DisplayName', '不可评价');
+assert(numel(gray_bars) == 3 && sum(arrayfun(@(b) sum(b.YData), gray_bars)) == 4, ...
+    '两条信息不足事件应在总体与对应站灰柱中各计一次，不得并入未确定。');
+labels = findall(rate_figure, 'Type', 'uilabel');
+label_text = string({labels.Text});
+assert(~any(contains(label_text, '累计：')) && ...
+    ~any(contains(label_text, '不可评价')) && ...
+    ~any(contains(label_text, '平台存在性未知')) && ...
+    any(contains(label_text, sprintf('应关联目标漏关联率\n14.3%%'))), ...
+    '摘要文字须移除；7个应关联目标中的1个漏关联仍应显示14.3%%。');
+select_and_assert_kpis(rate_figure, 'GR5 时间趋势', 'GR5', ...
+    5, [1 1 1], 4, [25 25 25]);
+select_and_assert_kpis(rate_figure, 'GR2 时间趋势', 'GR2', ...
+    5, [1 0 0], 3, [100 / 3 0 0]);
+select_and_assert_kpis(rate_figure, '总体时间趋势', '总体', ...
+    10, [2 1 1], 7, [200 / 7 100 / 7 100 / 7]);
+target_table = findall(rate_figure, 'Tag', 'T2TAWindowTargetTable');
+assert(isscalar(target_table) && isequal(target_table.Data(:, 1), {'T7'; 'T8'; 'T9'}), ...
+    '应优先排列确认错联及漏关联，不能因正确拒绝更多就把T9排到漏关联T8前。');
+assert(isequal(cell2mat(target_table.Data(:, 3:8)), ...
+    [2 1 2 0 0 2; 0 0 0 0 1 0; 0 0 0 2 0 0]), ...
+    '目标表五类与不可评价计数不正确。');
+for name = {'应关联目标正确关联率', '应关联目标错联率', '应关联目标漏关联率'}
+    assert(numel(findall(rate_figure, 'Type', 'line', 'DisplayName', name{1})) == 3, ...
+        '总体及两站须绘制正确关联、错联、漏关联三项比率。');
+end
+overall_tab = rate_tabs(strcmp({rate_tabs.Title}, '总体时间趋势'));
+missed_line = findall(overall_tab, 'Type', 'line', 'DisplayName', '应关联目标漏关联率');
+assert(isscalar(missed_line) && abs(missed_line.YData - 100 / 7) < 1e-10, ...
+    '漏关联曲线必须直接使用1/7，不能混入未确定或信息不足。');
+
+% 无日志时保留总体、明细和说明页，计数为0，条件指标显示N/A。
+close(rate_figure);
+t2tf_micro_logs = struct([]);
+save(micro_file, 't2tf_micro_logs', 't2tf_micro_log_meta');
+T2TA_Correct_associationate_rate(micro_file);
+drawnow;
+rate_figure = findall(groot, 'Type', 'figure', 'Name', ...
+    '体系级滑窗关联正确率（多雷达站）');
+labels = findall(rate_figure, 'Type', 'uilabel');
+label_text = string({labels.Text});
+assert(numel(findall(rate_figure, 'Type', 'uitab')) == 4 && ...
+    any(label_text == "应关联目标正确关联率" + newline + "N/A") && ...
+    any(label_text == "应关联目标漏关联率" + newline + "N/A"));
+select_and_assert_kpis(rate_figure, '总体时间趋势', '总体', ...
+    0, [0 0 0], 0, [NaN NaN NaN]);
 
 fprintf('TEST_STAGE_G_MULTISTATION_ANALYSIS_SMOKE_OK\n');
+end
+
+function select_and_assert_kpis(figure_handle, page_title, scope_name, ...
+        total_events, numerators, denominator, percentages)
+% SELECT_AND_ASSERT_KPIS 通过真实选中页属性切换，检查指标范围及分式原始整数。
+%
+% 输入：
+%   figure_handle/page_title - 当前滑窗窗口与目标分页标题；
+%   scope_name              - 预期范围文字，总体或实际GR站号；
+%   total_events            - 预期累计事件数，单位条；
+%   numerators              - 正确/错联/漏关联三个预期分子，单位条；
+%   denominator             - 三者共用的预期应关联目标总数，单位条；
+%   percentages             - 手工夹具对应的三项预期百分比，NaN预期显示N/A。
+%
+% 输出：
+%   无。断言标题、数量、百分比和三个分母均来自同一统计范围。仅设置SelectedTab
+%   并刷新事件队列，不直接调用生产渲染函数，覆盖监听器实际触发与往返切换。
+%   不读取生产日志或改动算法；不符合预期时assert定位到卡片的范围/计数绑定。
+tabs = findall(figure_handle, 'Tag', 'T2TAWindowTabs');
+pages = findall(tabs, 'Type', 'uitab');
+page = pages(strcmp({pages.Title}, page_title));
+assert(isscalar(tabs) && isscalar(page), '需要唯一的页组和目标页。');
+tabs.SelectedTab = page;
+drawnow;
+panel = findall(figure_handle, 'Tag', 'T2TAWindowKpiPanel');
+assert(isscalar(panel) && strcmp(panel.Title, [scope_name '关联指标']), ...
+    '顶部范围标题未随选中页更新。');
+labels = findall(panel, 'Type', 'uilabel');
+label_text = string({labels.Text});
+assert(any(label_text == string(sprintf('关联判决总数\n%d', total_events))));
+titles = {'应关联目标正确关联率', '应关联目标错联率', '应关联目标漏关联率'};
+descriptions = {'应关联目标中确认正确的数量', ...
+    '应关联目标中确认错联的数量', '应关联目标中漏关联的数量'};
+for index = 1:3
+    expected_percent = 'N/A';
+    if isfinite(percentages(index))
+        expected_percent = sprintf('%.1f%%', percentages(index));
+    end
+    assert(any(label_text == string(sprintf('%s\n%s', titles{index}, expected_percent))) && ...
+        any(label_text == string(sprintf('%s（%d）', descriptions{index}, numerators(index)))), ...
+        '分子计数或百分比未切换到当前统计范围。');
+end
+assert(sum(label_text == string(sprintf('应关联的目标总数（%d）', denominator))) == 3, ...
+    '三个分母必须同时更新为当前范围的实际整数计数。');
+end
+
+function assert_window_bars(figure_handle, expected_counts, page_count)
+% ASSERT_WINDOW_BARS 检验五类固定图例对应的实际柱高及跨站累计守恒。
+%
+% 输入：有效滑窗图窗、五类总体计数向量(个)、总体加分站页数。输出为空，
+% 不符即断言失败；总体和全部分站分别覆盖每条事件一次，合计为总体的两倍。
+% 只检查本窗口，不将其他分析器不同的分类图例纳入五类约束。
+names = {'确认正确', '确认错联', '未确定', '正确拒绝', '漏关联'};
+for index = 1:numel(names)
+    bars = findall(figure_handle, 'Type', 'Bar', 'DisplayName', names{index});
+    assert(numel(bars) == page_count && ...
+        sum(arrayfun(@(b) sum(b.YData), bars)) == 2 * expected_counts(index), ...
+        '五类柱高或零值图例不符合总体/分站累计口径。');
+end
+end
+
+function events = window_category_fixture(template)
+% WINDOW_CATEGORY_FIXTURE 构造滑窗五类、未知信息与历史确认保留的独立UI夹具。
+%
+% 输入：已有微观事件模板；输出：10条事件，时间单位s，站号2/5，真值7/8/9。
+% 五类预期[2,1,2,2,1]，不可评价2。T9正确拒绝2次，T8漏关联1次，用于验证
+% 正确拒绝不提升异常排序。数据仅写临时MAT，不触碰正式日志或在线状态机。
+events = repmat(template, 1, 10);
+for index = 1:10
+    events(index).station_id = 2 + 3 * mod(index + 1, 2);
+    events(index).station_track_id = index;
+    events(index).ground_id = index;
+end
+events(2).status = 'false_alarm';
+events(2).platform_true_id = 8;
+events(2).effective_platform_true_id = 8;
+events(2).decision_outcome = 'confirmed_wrong';
+for index = [3:6, 8, 9]
+    events(index).effective_association_confirmed = false;
+    events(index).association_confirmed = false;
+    events(index).effective_platform_id = -1;
+    events(index).effective_platform_true_id = -1;
+end
+events(3).decision_outcome = 'establishing_correct';
+events(4).status = 'false_alarm';
+events(4).platform_true_id = 8;
+events(4).decision_outcome = 'establishing_wrong';
+for index = [5, 6, 8, 9, 10]
+    events(index).status = 'rejected';
+    events(index).platform_id = -1;
+    events(index).platform_true_id = -1;
+end
+for index = [5, 9]
+    events(index).true_id = 9;
+    events(index).expected_platform_present = false;
+    events(index).decision_outcome = 'correct_rejection';
+end
+events(6).true_id = 8;
+events(6).decision_outcome = 'rejected_expected';
+events(7).effective_platform_true_id = -1;
+events(7).decision_outcome = 'confirmed_unknown';
+events(8).expected_platform_present = NaN;
+events(8).decision_outcome = 'unevaluable';
+% 第10条无本帧分配，但历史确认绑定仍有效，必须计入确认正确。
+events(10).decision_outcome = 'confirmed_correct';
 end
 
 function cleanup_stage_g_smoke(original_directory, test_directory)
@@ -304,4 +504,19 @@ cd(original_directory);
 if isfolder(test_directory)
     rmdir(test_directory, 's');
 end
+end
+
+function visit_t2ta_station_tabs(axes_handles)
+% VISIT_T2TA_STATION_TABS 正式切入全部站页，核验按需绘制后仍保留全部事件。
+% 输入为单站UIAxes数组，无输出；每次切页触发生产监听，最后恢复原页签。
+% 再次访问已绘制页必须复用对象，避免把性能优化退化为重复重建。
+tab = ancestor(axes_handles(1), 'uitab');
+group = tab.Parent; original = group.SelectedTab;
+for index = 1:numel(axes_handles)
+    group.SelectedTab = ancestor(axes_handles(index), 'uitab'); drawnow;
+    assert(~isappdata(axes_handles(index), 'T2TAPendingDetailRender'));
+end
+objects = findall(group);
+group.SelectedTab = original; drawnow;
+assert(isequal(sort(findall(group)), sort(objects)), '重访详情页不应重建图元。');
 end

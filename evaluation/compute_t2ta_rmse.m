@@ -5,8 +5,9 @@ function result = compute_t2ta_rmse(logs, ground_truth, true_id, options)
 %   从物理目标—雷达站的完整逐包事件流中识别“纯净确认正确帧”。事件只要
 %   地面侧或平台侧涉及该物理目标就进入断点判断；同一站、同一报文帧内必须
 %   恰有一个最终确认正确事件，且不得同时存在建立中错联或确认错联。只有
-%   纯净帧才按数据链物理sample_time在线性真值轨迹上插值，并与当时实际参与
-%   关联的历史平台位置`platform_assoc_pos_ecef`计算三维误差。
+%   纯净帧才按数据链物理sample_time在线性真值轨迹上插值，并与当时正式生效
+%   平台位置计算三维误差。v5读取effective_platform_assoc_pos_ecef；旧日志
+%   仅在身份一致时回退platform_assoc_pos_ecef，候选不同于生效时禁止串用。
 %
 % 输入：
 %   logs         - T2TA微观事件struct数组；正式地面身份是
@@ -173,7 +174,7 @@ while event_index <= numel(target_logs)
     sample_time = safe_scalar_sample_time(event);
     arrival_time = safe_scalar_arrival_time(event);
     packet_sequence = safe_scalar_packet_sequence(event);
-    platform_position = normalize_position(event.platform_assoc_pos_ecef);
+    platform_position = t2ta_effective_platform_state(event);
 
     state_index = find(state_station_ids == station_id & ...
         state_ground_ids == station_track_id, 1, 'first');

@@ -181,7 +181,7 @@ assert(count_visible_t2ta_3d_tag(viewer, ...
 
 controls = findall(viewer, 'Tag', 'T2TA3DFilterControls');
 assert(isscalar(controls) && isequal(controls.ColumnWidth, {18, 18, '1x'}) && ...
-    isequal(controls.Parent.Parent.ColumnWidth, {'1x', 420}), ...
+    isequal(controls.Parent.Parent.Parent.ColumnWidth, {'1x', 420}), ...
     '筛选区必须采用三级目录列，并把右侧固定宽度扩展到420 px。');
 
 station_box = findall(viewer, 'Type', 'uicheckbox', ...
@@ -263,14 +263,25 @@ fprintf('TEST_T2TA_TRACKS_3D_WRONG_RELATION_TREE_OK\n');
 end
 
 function count = count_visible_t2ta_3d_tag(figure_handle, tag)
-% COUNT_VISIBLE_T2TA_3D_TAG 统计三维诊断窗口中特定Tag的可见图元数。
-%
-% 输入figure_handle为测试创建的T2TA三维窗口，tag为稳定图元Tag；输出非负
-% 整数count。函数仅读取图元Visible属性，空集合返回0，不改变窗口和测试数据。
-handles = findall(figure_handle, 'Tag', tag);
-count = 0;
-for handle_index = 1:numel(handles)
-    count = count + double(strcmp(handles(handle_index).Visible, 'on'));
+% COUNT_VISIBLE_T2TA_3D_TAG 按可见样本数检查批量图元，普通上下文按图元计数。
+% 输入为测试窗口和Tag，无输出副作用。标记数读取全部有限XData，连线数为
+% 有效端点数/2，并核验NaN断线及sample_time样本数，防止优化丢帧或跨帧串线。
+handles = findall(figure_handle, 'Tag', tag); count = 0;
+for index = 1:numel(handles)
+    item = handles(index);
+    if ~strcmp(item.Visible, 'on'), continue; end
+    if strcmp(tag, 'T2TA3DWrongMarker')
+        samples = nnz(isfinite(item.XData));
+        assert(numel(item.UserData.sample_time) == samples);
+        count = count + samples;
+    elseif strcmp(tag, 'T2TA3DWrongConnector')
+        samples = nnz(isfinite(item.XData))/2;
+        assert(all(isnan(item.XData(3:3:end))) && ...
+            numel(item.UserData.sample_time) == samples);
+        count = count + samples;
+    else
+        count = count + 1;
+    end
 end
 end
 

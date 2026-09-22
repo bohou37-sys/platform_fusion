@@ -131,6 +131,16 @@ function state = init_system_fusion_state(sim_config)
 %       .platform_assoc.window_m            平台关联M/N窗口的M，默认2
 %       .platform_assoc.window_n            平台关联M/N窗口的N，默认3
 %       .platform_assoc.timeout_s            平台关联条目超时，默认5.0s
+%       .platform_assoc.assignment_mode      默认guarded_competition，保护已有
+%                                               健康确认关系后整组审核切换
+%       .platform_assoc.confirmed_weight_mode
+%                                               默认age：连续健康时长驱动权重
+%                                               从1降至0.5，时间常数50s，至少
+%                                               3份健康样本；不含残差方差模型
+%       .platform_assoc.same_platform_replacement_enabled
+%                                               默认true，允许未确认成员接替同平台旧成员
+%       .platform_assoc.replacement_confirm_count
+%                                               默认3，同一替换须连续3份有效本站报文
 %       .platform_assoc.direct_recheck_gate_6d
 %                                               确认直分配软复核门限，默认200
 %       .platform_assoc.direct_hard_break_gate_6d
@@ -169,12 +179,13 @@ function state = init_system_fusion_state(sim_config)
 %   state - struct，正式版体系融合的完整初始状态。顶层结构为：
 %
 %   state
-%   ├─ schema_version                 正式状态契约版本，当前为7
+%   ├─ schema_version                 正式状态契约版本，当前为11
 %   ├─ options                        归一化后的正式配置
 %   ├─ station_states                 每个雷达站的独立跟踪状态
 %   ├─ link_channels                  每个雷达站的独立数据链状态
 %   ├─ rx_link_tracks                 接收端按复合身份保存的数据链航迹
 %   ├─ platform_link_assoc_db         数据链航迹—平台航迹关联账本
+%   ├─ platform_competition_state     分站替换组证据及正式关系版本
 %   ├─ blind_link_assoc_db            数据链航迹—盲区体系航迹关联账本
 %   ├─ blind_tracks_db                去重后的盲区体系航迹库
 %   ├─ blind_next_id                  下一个盲区体系航迹ID
@@ -438,14 +449,18 @@ function state = init_system_fusion_state(sim_config)
 %   - station_id重复：直接报错。
 %
 % 这些错误不能静默修复，因为错误站号会导致跨站航迹串号、账本覆盖和来源
-% 归属错误。相比之下，system_fusion中的可调参数缺失或非法时会回退默认值，
-% 以保证旧场景配置仍可初始化。正式运行日志后续可进一步记录回退情况。
+% 归属错误。平台竞争参数缺失时补齐默认值，显式非法值或门限冲突直接报错；
+% 其余既有配置项保留各自的兼容回退行为，避免悄悄改变平台关联策略。
 %
 % =========================================================================
 % 十六、后续维护约束
 % =========================================================================
 % 修改本文件或使用这些结构时，必须遵守：
 %
+%   平台竞争状态schema v10在v9基础上增加同平台替换身份、独立票数阈值及
+%   有限提交集合；旧在线状态不直接续接，修改配置或升级后应重新初始化；
+%   v8/v9旧结果可离线读取；本次新增证据结构不与旧在线候选状态混用。
+%   建立窗口不再覆盖健康确认关系，竞争证据不参与盲区自身关联。
 %   1. 新增正式状态字段时，同步更新模板、接口文档、测试和claude.md；
 %   2. 不得用数组下标冒充station_id；
 %   3. 不得只用station_track_id进行跨站查找；
@@ -475,14 +490,20 @@ function state = init_system_fusion_state(sim_config)
     % 一次min_warmup_s预热”。预热完成且航迹仍在本站库中时，短时漏检的
     % 预测状态也持续上报。数据链报文仍保持v4，本次升级只改变体系内部
     % 正式状态、上报配置与1 Hz状态诊断契约。
-    state.schema_version = 7;
+    % schema v9：增加健康时长权重历史与切换保护审核状态。
+    % schema v10：增加同平台替换证据及提交范围；须重置旧运行状态，对外报文仍为v4。
+    % schema v11：盲区独立竞争历史、关系版本及接管冲突输出抑制；旧运行态须reset。
+    state.schema_version = 11;
     state.options = options;
     state.station_states = make_station_states(station_ids);
     state.link_channels = make_link_channels( ...
         sim_config, station_ids, options);
     state.rx_link_tracks = empty_rx_link_tracks();
     state.platform_link_assoc_db = empty_platform_link_assoc_db();
+    state.platform_competition_state = struct();
     state.blind_link_assoc_db = empty_blind_link_assoc_db();
+    state.blind_competition_state = struct();
+    state.blind_output_state = struct();
     state.blind_tracks_db = empty_blind_tracks_db();
     state.blind_next_id = options.blind_track_id_start;
     state.next_results_save_time = options.result_save_interval_s;
@@ -518,7 +539,7 @@ function options = normalize_system_fusion_options(sim_config)
 %
 % 归一化规则：
 %   1. system_fusion缺失或不是struct时，整体采用正式默认值；
-%   2. 单个字段缺失或非法时，只回退该字段，不影响其他合法配置；
+%   2. 既有字段延续安全回退；新增平台竞争参数非法或新旧门限冲突时明确报错；
 %   3. M/N窗口分别完成整数校验后，再强制window_m<=window_n；
 %   4. 当前盲区运动状态只支持best_source，其他mode不会进入运行状态；
 %   5. 本函数不打印警告，也不执行调度；它只产生确定性的配置结果。
@@ -546,6 +567,9 @@ function options = normalize_system_fusion_options(sim_config)
             'direct_soft_failure_limit', 2), ...
         'blind_state', struct('mode', 'best_source', ...
             'switch_confirm_count', 2, 'switch_score_margin', 0.10));
+
+    options.platform_assoc = normalize_platform_competition_options(options.platform_assoc, struct());
+    options.blind_assoc = normalize_blind_competition_options(options.blind_assoc, struct());
 
     if ~isfield(sim_config, 'system_fusion') || ...
             ~isstruct(sim_config.system_fusion)
@@ -602,6 +626,7 @@ function options = normalize_system_fusion_options(sim_config)
         options.platform_assoc.direct_soft_failure_limit = ...
             positive_integer_field(source, 'direct_soft_failure_limit', ...
             options.platform_assoc.direct_soft_failure_limit);
+        options.platform_assoc = normalize_platform_competition_options(options.platform_assoc, source);
     end
 
     if isfield(configured, 'blind_assoc') && ...
@@ -637,6 +662,7 @@ function options = normalize_system_fusion_options(sim_config)
         options.blind_assoc.direct_soft_failure_limit = ...
             positive_integer_field(source, 'direct_soft_failure_limit', ...
             options.blind_assoc.direct_soft_failure_limit);
+        options.blind_assoc = normalize_blind_competition_options(options.blind_assoc, source);
     end
 
     if isfield(configured, 'blind_state') && ...
@@ -1066,7 +1092,8 @@ function entries = empty_platform_link_assoc_db()
         'last_position_gap_m', NaN, ...
         'last_break_time', NaN, ...
         'last_break_reason', '', ...
-        'direct_break_count', 0), 0, 1);
+        'direct_break_count', 0, 'relation_epoch', 0, ...
+        'confirmation_reason', ''), 0, 1);
 end
 
 function entries = empty_blind_link_assoc_db()
@@ -1085,7 +1112,8 @@ function entries = empty_blind_link_assoc_db()
 %   station_id/station_track_id是成员复合键；blind_track_id是盲区体系ID；
 %   window/window_ptr/confirmed用于M/N归属确认；两个时间字段分别记录处理
 %   时刻和物理采样时刻；association_count累计成功归属次数。health_state及
-%   direct复核字段只管理确认后的直分配健康度，不改变首次聚类或M/N口径。
+%   direct复核字段管理健康解除；relation_epoch隔离连续竞争证据，
+%   confirmation_reason区分首次确认/换配。首次聚类和M/N口径保持原定义。
 %
 % 注意：
 %   默认窗口长度为3。后续使用非默认blind_assoc.window_n时，实际条目必须
@@ -1108,7 +1136,8 @@ function entries = empty_blind_link_assoc_db()
         'last_position_gap_m', NaN, ...
         'last_break_time', NaN, ...
         'last_break_reason', '', ...
-        'direct_break_count', 0), 0, 1);
+        'direct_break_count', 0, 'relation_epoch', 0, ...
+        'confirmation_reason', ''), 0, 1);
 end
 
 function tracks = empty_blind_tracks_db()
