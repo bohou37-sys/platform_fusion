@@ -7,6 +7,12 @@ function simulation_gui()
 %   3. 配置仿真参数 (时长、步长)
 %   4. 运行仿真
 %   5. 3D轨迹可视化
+% 输入/输出：无；主控状态保存在主控figure.UserData，创建两个独立绘图窗口。
+% 单位：内部位置m、时间s；界面角度和坐标转换按各配置字段约定处理。
+% 默认行为：启动时显示主控和两个可最大化的非模态绘图窗口。
+% 生命周期：绘图窗口X仅隐藏，主控X销毁全部附属窗口并停止回放。
+% 异常/边界：入口解析失败时报错；本函数调度正式模块并显示结果，
+% 窗口布局和显隐不参与传感器、融合、识别或威胁算法计算。
     % 从本文件位置解析工程路径，避免当前工作目录改变函数优先级。
     project_root = fileparts(mfilename('fullpath'));
     platform_fusion_root = fullfile(project_root, 'platform_fusion');
@@ -70,6 +76,8 @@ function simulation_gui()
 
     app.h_sensor_table = [];
     app.h_eval_fig = [];
+    app.h_view3d_fig = [];
+    app.h_view2d_fig = [];
     app.h_progress = [];
     app.h_progress_percent = [];
     app.h_progress_dialog = [];
@@ -102,24 +110,37 @@ function simulation_gui()
 
     % ===== 创建主窗口 =====
     fig = uifigure('Name', '空域仿真与多传感器融合追踪系统', ...
-        'Position', [50, 50, 1500, 850], ...
+        'Position', [50, 50, 600, 850], ...
+        'Tag', 'simulation_gui', ...
         'Color', [0.94, 0.94, 0.94], ...
         'Visible', 'off', ...
         'CloseRequestFcn', @cb_close);
 
-    % 主布局: 左侧控制区 + 右侧可视化区
-    main_grid = uigridlayout(fig, [1, 2]);
-    main_grid.ColumnWidth = {520, '1x'};
-    main_grid.RowHeight = {'1x'};
+    % 主窗口集中承载控制，绘图使用独立窗口。
+    main_grid = uigridlayout(fig, [2, 1]);
+    main_grid.ColumnWidth = {'1x'};
+    main_grid.RowHeight = {32, '1x'};
     main_grid.ColumnSpacing = 10;
     main_grid.RowSpacing = 10;
     main_grid.Padding = [10 10 10 10];
+
+    view_buttons = uigridlayout(main_grid, [1, 2]);
+    view_buttons.Layout.Row = 1;
+    view_buttons.ColumnWidth = {'1x', '1x'};
+    view_buttons.RowHeight = {'1x'};
+    view_buttons.Padding = [0 0 0 0];
+    uibutton(view_buttons, 'Text', '打开3D轨迹窗口', ...
+        'Tag', 'open_3d_window', ...
+        'ButtonPushedFcn', @(~, ~) cb_show_view_window('h_view3d_fig'));
+    uibutton(view_buttons, 'Text', '打开空域俯视窗口', ...
+        'Tag', 'open_2d_window', ...
+        'ButtonPushedFcn', @(~, ~) cb_show_view_window('h_view2d_fig'));
 
     % ===== 左侧控制面板 =====
     % 左侧分为两个功能页签，避免固定高度滚动容器在 R2022 中裁剪底部控件。
     left_panel_outer = uipanel(main_grid, 'Title', '仿真控制', ...
         'FontSize', 12, 'FontWeight', 'bold', 'Tag', 'left_panel');
-    left_panel_outer.Layout.Row = 1;
+    left_panel_outer.Layout.Row = 2;
     left_panel_outer.Layout.Column = 1;
 
     left_outer_grid = uigridlayout(left_panel_outer, [1, 1]);
@@ -579,17 +600,22 @@ function simulation_gui()
     app.h_progress_percent = uilabel(progress_grid, 'Text', '0%', 'FontSize', 9, ...
         'HorizontalAlignment', 'right', 'FontColor', [0, 0.3, 0.6]);
     app.h_progress_percent.Layout.Row = 1; app.h_progress_percent.Layout.Column = 2;
-    % ===== 右侧可视化区域 (上: 3D, 下: 2D俯视) =====
-    right_grid = uigridlayout(main_grid, [2, 1]);
-    right_grid.Layout.Row = 1;
-    right_grid.Layout.Column = 2;
-    right_grid.RowHeight = {'1x', '1x'};
-    right_grid.ColumnWidth = {'1x'};
-    right_grid.RowSpacing = 10;
-    right_grid.Padding = [0 0 0 0];
+    % ===== 独立可视化窗口，可通过原生标题栏最大化 =====
+    app.h_view3d_fig = uifigure('Name', '3D轨迹可视化', ...
+        'Position', [660, 180, 980, 720], 'Resize', 'on', ...
+        'Tag', 'scene_3d_window', 'Visible', 'off', ...
+        'CloseRequestFcn', @cb_hide_view_window);
+    view3d_grid = uigridlayout(app.h_view3d_fig, [1, 1]);
+    view3d_grid.Padding = [4 4 4 4];
+    app.h_view2d_fig = uifigure('Name', '空域俯视图', ...
+        'Position', [700, 100, 980, 720], 'Resize', 'on', ...
+        'Tag', 'scene_2d_window', 'Visible', 'off', ...
+        'CloseRequestFcn', @cb_hide_view_window);
+    view2d_grid = uigridlayout(app.h_view2d_fig, [1, 1]);
+    view2d_grid.Padding = [4 4 4 4];
 
     % 3D轨迹面板
-    panel_3d = uipanel(right_grid, 'Title', '3D轨迹可视化', ...
+    panel_3d = uipanel(view3d_grid, 'Title', '3D轨迹可视化', ...
         'FontSize', 11, 'FontWeight', 'bold', 'Tag', 'panel_3d');
     panel_3d.Layout.Row = 1;
     panel_3d.Layout.Column = 1;
@@ -615,9 +641,9 @@ function simulation_gui()
     end
 
     % 2D俯视图面板
-    panel_2d = uipanel(right_grid, 'Title', '空域俯视图', ...
+    panel_2d = uipanel(view2d_grid, 'Title', '空域俯视图', ...
         'FontSize', 11, 'FontWeight', 'bold', 'Tag', 'panel_2d');
-    panel_2d.Layout.Row = 2;
+    panel_2d.Layout.Row = 1;
     panel_2d.Layout.Column = 1;
 
     panel_2d_grid = uigridlayout(panel_2d, [1, 1]);
@@ -640,9 +666,13 @@ function simulation_gui()
 
     % 使窗口在屏幕居中
     movegui(fig, 'center');
+    movegui(app.h_view3d_fig, 'onscreen');
+    movegui(app.h_view2d_fig, 'onscreen');
 
     % 显示窗口
     set(fig, 'Visible', 'on');
+    set(app.h_view3d_fig, 'Visible', 'on');
+    set(app.h_view2d_fig, 'Visible', 'on');
     drawnow;
 
     fprintf('[GUI] 空域仿真GUI已启动.\n');
@@ -651,7 +681,37 @@ function simulation_gui()
     % 回调函数 (全部嵌套在主函数内以访问fig句柄)
     % =====================================================================
 
+    function cb_show_view_window(field_name)
+        % CB_SHOW_VIEW_WINDOW 显示并激活主控拥有的独立绘图窗口。
+        % 输入：field_name为UserData中的h_view3d_fig或h_view2d_fig；无单位。
+        % 输出：无；保留原坐标轴、当前帧和最大化状态，不重建场景数据。
+        % 默认/异常：主控或绘图句柄已失效时直接返回；仅由两个打开按钮调用。
+        if ~gui_is_alive()
+            return;
+        end
+        app_view = get(fig, 'UserData');
+        view_fig = app_view.(field_name);
+        if ~isempty(view_fig) && isvalid(view_fig)
+            view_fig.Visible = 'on';
+            figure(view_fig);
+        end
+    end
+
+    function cb_hide_view_window(view_fig, ~)
+        % CB_HIDE_VIEW_WINDOW 处理绘图窗口关闭请求，将其隐藏以保留更新句柄。
+        % 输入：view_fig为触发关闭请求的绘图figure；事件参数不使用。
+        % 输出：无；Visible置off，不停止仿真或回放，不改变显示数据。
+        % 约束/异常：由有效窗口的CloseRequestFcn调用；主控销毁时使用delete。
+        % 保留坐标轴和实时/回放句柄，重新打开时直接显示当前画面。
+        view_fig.Visible = 'off';
+    end
+
     function cb_close(~, ~) %#ok<DEFNU>
+        % CB_CLOSE 结束主控窗口生命周期并清理其附属绘图和评估窗口。
+        % 输入：窗口关闭事件参数不使用；输出：无；时间/位置单位不适用。
+        % 默认：立即停止回放timer并安排释放、销毁附属窗口和主控，不等待算法返回。
+        % 异常/约束：主控已失效则返回；运行链在下一次存活检查时退出，
+        % 当前不可中断模块调用仍由原计算流程完成，不在本回调改变算法状态。
         % X 必须立即移除界面；计算链在当前不可中断调用返回后通过
         % gui_is_alive() 退出，不能要求用户再用任务管理器结束 MATLAB。
         if ~gui_is_alive()
@@ -667,6 +727,13 @@ function simulation_gui()
         if isfield(app_close, 'h_eval_fig') && ~isempty(app_close.h_eval_fig) && ...
                 isvalid(app_close.h_eval_fig)
             delete(app_close.h_eval_fig);
+        end
+        view_fields = {'h_view3d_fig', 'h_view2d_fig'};
+        for view_index = 1:numel(view_fields)
+            view_fig = app_close.(view_fields{view_index});
+            if ~isempty(view_fig) && isvalid(view_fig)
+                delete(view_fig);
+            end
         end
         delete(fig);
     end
@@ -2629,6 +2696,12 @@ function simulation_gui()
     % =====================================================================
 
     function cb_playback_play(~, ~)
+        % CB_PLAYBACK_PLAY 切换已有结果的回放或暂停状态并管理本主控timer。
+        % 输入：按钮事件参数不使用；输出：无，回放状态写入figure.UserData。
+        % 单位：timer周期为s，速度倍率和步间隔为无量纲倍率/仿真帧数。
+        % 默认：无动画时返回，末尾播放从首帧开始；暂停只停止本主控回放。
+        % 生命周期：TimerFcn更新显示，StopFcn在停止后删除timer；仅消费历史，
+        % 不重新运行传感器、融合或评估。有效主控句柄是本回调的调用前提。
         % 播放/暂停切换
         app = get(fig, 'UserData');
         if isempty(app.anim_data)
@@ -2657,6 +2730,7 @@ function simulation_gui()
             t_obj = timer('ExecutionMode', 'fixedRate', ...
                 'Period', timer_period, ...
                 'TimerFcn', @cb_playback_tick, ...
+                'StopFcn', @cb_delete_playback_timer, ...
                 'Tag', 'playback_timer');
             app.playback_timer = t_obj;
             set(fig, 'UserData', app);
@@ -2665,10 +2739,17 @@ function simulation_gui()
     end
 
     function cb_playback_tick(~, ~)
+        % CB_PLAYBACK_TICK 按回放速度和步间隔推进帧，更新两个独立绘图窗口。
+        % 输入：timer事件参数不使用；输出：无，更新主控UserData和图形句柄。
+        % 单位：步间隔为仿真帧数，图形位置为m、帧时刻为s。
+        % 默认：到最后一帧停止回放；未播放或主控关闭时返回。
+        % 异常：绘制期间主控关闭导致的句柄失效终止本回调；主控仍有效时
+        % 原样抛出绘制错误。只消费已有历史，不执行新的融合或识别计算。
         % timer tick: 推进帧并绘制
         if ~isvalid(fig)
             return;
         end
+        try
         app = get(fig, 'UserData');
         if isempty(app.anim_data) || ~app.playback_playing
             return;
@@ -2697,14 +2778,29 @@ function simulation_gui()
         set(fig, 'UserData', app);
 
     draw_anim_frame(app.anim_data, new_frame);
+    if ~gui_is_alive()
+        return;
+    end
     update_fused_tracks_visuals(app.anim_data, new_frame);
+    if ~gui_is_alive()
+        return;
+    end
     app = refresh_live_history_from_results(app, new_frame);
+    if ~gui_is_alive()
+        return;
+    end
 
     % 更新传感器统计表
     app = update_sensor_stats_table(app, app.results, new_frame);
     set(fig, 'UserData', app);
 
         drawnow limitrate;
+        catch playback_error
+            % 绘图内部 drawnow 可处理关闭事件并销毁坐标轴。
+            if gui_is_alive()
+                rethrow(playback_error);
+            end
+        end
     end
 
     function cb_playback_reset(~, ~)
@@ -2751,21 +2847,33 @@ function simulation_gui()
     end
 
     function cb_playback_stop_timer()
-        % 停止并删除回放timer
+        % CB_PLAYBACK_STOP_TIMER 停止主控拥有的回放timer并解除其状态引用。
+        % 输入/输出：无；单位不适用。运行中的timer由StopFcn在回调退出后删除，
+        % 已停止的timer直接删除，防止在绘制回调栈中销毁正在运行的timer。
+        % 异常/边界：只清理本主控的timer，不按公共Tag删除其他GUI的定时器；
+        % 必须在主控句柄有效时调用，重复停止或timer已销毁时仅清空引用。
         app = get(fig, 'UserData');
         if ~isempty(app.playback_timer)
-            if isvalid(app.playback_timer)
-                stop(app.playback_timer);
-                delete(app.playback_timer);
-            end
+            playback_timer = app.playback_timer;
             app.playback_timer = [];
             set(fig, 'UserData', app);
+            if isvalid(playback_timer)
+                if strcmp(playback_timer.Running, 'on')
+                    stop(playback_timer);
+                else
+                    delete(playback_timer);
+                end
+            end
         end
-        % 清理任何残留timer
-        old_timers = timerfind('Tag', 'playback_timer');
-        if ~isempty(old_timers)
-            stop(old_timers);
-            delete(old_timers);
+    end
+
+    function cb_delete_playback_timer(playback_timer, ~)
+        % CB_DELETE_PLAYBACK_TIMER 在回放timer停止后释放其资源。
+        % 输入：playback_timer为StopFcn提供的timer句柄；事件参数不使用。
+        % 输出：无；单位不适用。删除触发的再次停止回调可收到空句柄，直接返回。
+        % 约束：不访问主控或坐标轴，允许主控已关闭；只处理传入的有效timer。
+        if ~isempty(playback_timer) && isvalid(playback_timer)
+            delete(playback_timer);
         end
     end
 
