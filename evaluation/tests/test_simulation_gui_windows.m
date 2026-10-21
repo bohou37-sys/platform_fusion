@@ -5,6 +5,8 @@ function test_simulation_gui_windows(output_dir)
 % 单位：测试时长2s、步长使用默认0.02s、测试雷达量程80km（内部m）。
 % 约束：在无其他主控GUI的会话中运行；仅测试会话覆盖雷达量程和检测概率，
 % 生成20目标并走场景/传感器与回放链，不修改正式配置文件或算法模块。
+% 同时监听真实运行中的已绘制帧，检查双图时间/帧号推进及手动视角保持，
+% 避免仅检查末帧而漏掉实时标题停留首帧的回归。
 % 异常/清理：onCleanup关闭测试主控及其附属窗口，未传路径时不写截图。
 
     if nargin < 1
@@ -53,20 +55,33 @@ function test_simulation_gui_windows(output_dir)
     app.sensor_custom_params.radar.pd = 1;
     main_fig.UserData = app;
     close(view3d);
+    live_frames = [];
+    live_titles_ok = true;
+    live_camera_ok = true;
+    manual_view_state = [];
+    title_listener = addlistener(main_fig, 'UserData', 'PostSet', @observe_live_titles);
     feval(app.h_scene_only_btn.ButtonPushedFcn, app.h_scene_only_btn, []);
+    delete(title_listener);
+    assert(numel(live_frames) >= 3 && any(live_frames > 1 & live_frames < 100), ...
+        '必须实际观察到仿真中间帧，不能仅测试初始化和最终帧');
+    assert(live_titles_ok, '实时双图时间/帧号未与实际绘制帧同步');
+    assert(live_camera_ok, '实时标题更新不应覆盖用户手动视角或坐标范围');
     app = main_fig.UserData;
     assert(~app.sim_running && ~isempty(app.results));
     assert(app.anim_data.n_steps == 100);
+    assert_frame_titles(app.anim_data, 100);
     assert(isvalid(app.anim_data.h_own_head3d) && isvalid(app.anim_data.h_own_head2d));
     assert(strcmp(view3d.Visible, 'off'));
     feval(app.h_pb_reset.ButtonPushedFcn, app.h_pb_reset, []);
     app = main_fig.UserData;
     assert(app.playback_frame == 1);
+    assert_frame_titles(app.anim_data, 1);
     reopen = findall(main_fig, 'Tag', 'open_3d_window');
     feval(reopen.ButtonPushedFcn, reopen, []);
     app.h_pb_slider.Value = app.anim_data.n_steps;
     feval(app.h_pb_slider.ValueChangedFcn, app.h_pb_slider, []);
     app = main_fig.UserData;
+    assert_frame_titles(app.anim_data, 100);
     assert(any(isfinite(app.live_view.h_esm3d.XData)));
     assert(any(isfinite(app.live_view.h_esm2d.XData)));
     radar_x = app.live_view.h_radar2d.XData;
@@ -100,6 +115,48 @@ function test_simulation_gui_windows(output_dir)
     pause(0.1);
     assert(~isvalid(playback_timer));
     fprintf('TEST_SIMULATION_GUI_WINDOWS_OK\n');
+
+    function observe_live_titles(~, ~)
+        % OBSERVE_LIVE_TITLES 只读检查真实运行发布的显示帧，首帧模拟手动调视角。
+        % 输入/输出：属性事件参数忽略，无返回；记录外层测试观察值。
+        % 单位：时刻s、相机角度deg、坐标范围m；未运行/未初始化时跳过。
+        % 约束：不触发事件队列、不回写主控数据；回调只记失败，由主测试断言。
+        state = main_fig.UserData;
+        if ~state.sim_running || isempty(state.anim_data) || ...
+                state.live_metrics.last_step < 1
+            return;
+        end
+        frame = state.live_metrics.last_step;
+        if ~isempty(live_frames) && live_frames(end) == frame
+            return;
+        end
+        live_frames(end + 1) = frame;
+        expected = sprintf('t = %.2fs / %.2fs  [帧 %d/%d]', ...
+            frame * state.anim_data.dt, state.anim_data.t_total, ...
+            frame, state.anim_data.n_steps);
+        live_titles_ok = live_titles_ok && ...
+            contains(state.anim_data.h_time_txt3d.String, expected) && ...
+            contains(state.anim_data.h_time_txt2d.String, expected);
+        if isempty(manual_view_state)
+            view(state.h_axes3d, [31, 24]);
+            manual_view_state = [state.h_axes3d.View, state.h_axes3d.XLim, ...
+                state.h_axes3d.YLim, state.h_axes3d.ZLim];
+        else
+            current_view = [state.h_axes3d.View, state.h_axes3d.XLim, ...
+                state.h_axes3d.YLim, state.h_axes3d.ZLim];
+            live_camera_ok = live_camera_ok && isequal(current_view, manual_view_state);
+        end
+    end
+end
+
+function assert_frame_titles(anim_data, frame)
+    % ASSERT_FRAME_TITLES 验证复位/拖动回放后的双图时间与实际帧一致。
+    % 输入：动画struct及有效整数帧号；输出：无，失败抛出断言。
+    % 单位：dt和总时长为s；仅检查文本，不修改动画或图形状态。
+    expected = sprintf('t = %.2fs / %.2fs  [帧 %d/%d]', ...
+        frame * anim_data.dt, anim_data.t_total, frame, anim_data.n_steps);
+    assert(contains(anim_data.h_time_txt3d.String, expected));
+    assert(contains(anim_data.h_time_txt2d.String, expected));
 end
 
 function close_if_valid(fig)

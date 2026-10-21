@@ -78,6 +78,10 @@ function simulation_gui()
     app.h_eval_fig = [];
     app.h_view3d_fig = [];
     app.h_view2d_fig = [];
+    app.h_fusion_table3d = [];
+    app.h_fusion_table2d = [];
+    app.h_fusion_table_panel3d = [];
+    app.h_fusion_table_panel2d = [];
     app.h_progress = [];
     app.h_progress_percent = [];
     app.h_progress_dialog = [];
@@ -605,13 +609,17 @@ function simulation_gui()
         'Position', [660, 180, 980, 720], 'Resize', 'on', ...
         'Tag', 'scene_3d_window', 'Visible', 'off', ...
         'CloseRequestFcn', @cb_hide_view_window);
-    view3d_grid = uigridlayout(app.h_view3d_fig, [1, 1]);
+    view3d_grid = uigridlayout(app.h_view3d_fig, [2, 1]);
+    view3d_grid.RowHeight = {'2x', '1x'};
+    view3d_grid.ColumnWidth = {'1x'};
     view3d_grid.Padding = [4 4 4 4];
     app.h_view2d_fig = uifigure('Name', '空域俯视图', ...
         'Position', [700, 100, 980, 720], 'Resize', 'on', ...
         'Tag', 'scene_2d_window', 'Visible', 'off', ...
         'CloseRequestFcn', @cb_hide_view_window);
-    view2d_grid = uigridlayout(app.h_view2d_fig, [1, 1]);
+    view2d_grid = uigridlayout(app.h_view2d_fig, [2, 1]);
+    view2d_grid.RowHeight = {'2x', '1x'};
+    view2d_grid.ColumnWidth = {'1x'};
     view2d_grid.Padding = [4 4 4 4];
 
     % 3D轨迹面板
@@ -661,6 +669,11 @@ function simulation_gui()
     title(app.h_axes2d, '等待运行仿真...', 'FontSize', 12);
     axis(app.h_axes2d, 'equal');
 
+    [app.h_fusion_table_panel3d, app.h_fusion_table3d] = ...
+        create_fusion_track_table(view3d_grid, 'fusion_track_table3d');
+    [app.h_fusion_table_panel2d, app.h_fusion_table2d] = ...
+        create_fusion_track_table(view2d_grid, 'fusion_track_table2d');
+
     % 存储到figure
     set(fig, 'UserData', app);
 
@@ -680,6 +693,55 @@ function simulation_gui()
     % =====================================================================
     % 回调函数 (全部嵌套在主函数内以访问fig句柄)
     % =====================================================================
+
+    function [panel, track_table] = create_fusion_track_table(parent, table_tag)
+        % CREATE_FUSION_TRACK_TABLE 在独立绘图窗口底部建立只读融合航迹表。
+        % 输入：parent为两行网格布局，table_tag为唯一控件标签；输出为面板和表句柄。
+        % 单位由列名标注；默认空表，威胁度列高亮且数值降序由数据构造器保证。
+        % 约束：只在窗口初始化时创建图元和样式，纵横滚动由uitable提供；
+        % 不存储逐帧历史，不开放编辑/交互列排序以免覆盖强制威胁排序。
+        [empty_rows, columns] = build_fusion_track_table([], [], [], struct());
+        panel = uipanel(parent, 'Title', '体系融合航迹 | 等待输出', ...
+            'FontWeight', 'bold', 'FontSize', 11);
+        panel.Layout.Row = 2;
+        panel.Layout.Column = 1;
+        table_grid = uigridlayout(panel, [1, 1]);
+        table_grid.Padding = [4 4 4 4];
+        track_table = uitable(table_grid, 'Data', empty_rows, ...
+            'ColumnName', columns, 'RowName', {}, 'Tag', table_tag, ...
+            'ColumnEditable', false(1, numel(columns)), ...
+            'ColumnSortable', false(1, numel(columns)), ...
+            'ColumnWidth', {46, 78, 76, 86, 90, 66, 86, 80, 80, 82, 94, 80, 98, 82, 92, 130});
+        score_style = uistyle('BackgroundColor', [1, 0.93, 0.68], ...
+            'FontColor', [0.60, 0.12, 0.03], 'FontWeight', 'bold');
+        addStyle(track_table, score_style, 'column', 3);
+    end
+
+    function update_fusion_track_tables(app_data, tracks, identity, threat, ownship_state)
+        % UPDATE_FUSION_TRACK_TABLES 一次构造当前帧数据并同步两个独立窗口的列表。
+        % 输入：主控struct及同帧体系航迹、识别、威胁、本机发布状态；输出：无。
+        % 单位沿用构造器列名；只更新当前帧，空输出清空列表，未知威胁不冒充0。
+        % 约束：调用方按显示节奏限流；复用控件/样式，仅内容变化时写Data。
+        % 异常：窗口或表句柄失效时跳过；不改变输入数组的顺序或算法输出。
+        [rows, ~] = build_fusion_track_table(tracks, identity, threat, ownship_state);
+        title_text = sprintf('体系融合航迹 | %d批 | 威胁度降序', size(rows, 1));
+        if isfield(ownship_state, 'time') && isscalar(ownship_state.time) && ...
+                isfinite(ownship_state.time)
+            title_text = sprintf('%s | t=%.2fs', title_text, ownship_state.time);
+        end
+        tables = {app_data.h_fusion_table3d, app_data.h_fusion_table2d};
+        panels = {app_data.h_fusion_table_panel3d, app_data.h_fusion_table_panel2d};
+        for table_index = 1:numel(tables)
+            if ~isempty(tables{table_index}) && isvalid(tables{table_index})
+                if ~isequaln(tables{table_index}.Data, rows)
+                    tables{table_index}.Data = rows;
+                end
+            end
+            if ~isempty(panels{table_index}) && isvalid(panels{table_index})
+                panels{table_index}.Title = title_text;
+            end
+        end
+    end
 
     function cb_show_view_window(field_name)
         % CB_SHOW_VIEW_WINDOW 显示并激活主控拥有的独立绘图窗口。
@@ -1053,11 +1115,19 @@ function simulation_gui()
     end
 
     function cb_run_simulation(~, ~, varargin)
+        % CB_RUN_SIMULATION 调度真相/传感器/融合/评估链并按显示频率发布当前帧。
+        % 输入：按钮参数不使用，可选varargin{1}=true表示仅生成场景；输出：无。
+        % 单位：仿真时刻s、位置m、速度m/s；显示表按列名转换单位。
+        % 默认完整链结束后打开独立评估窗口；场景模式不生成识别/威胁或伪造排序。
+        % 生命周期：每步检查主控存活/停止请求，关闭后退出；错误报告到命令行和GUI。
+        % 阶段边界：列表仅消费体系融合、识别和威胁输出，不回写其他分系统。
         % 运行仿真
         app = get(fig, 'UserData');
         if app.sim_running
             return;
         end
+        cb_playback_stop_timer();
+        app = get(fig, 'UserData');
         scene_only = ~isempty(varargin) && logical(varargin{1});
 
         % 读取日志级别 (1=关闭, 2=错误, 3=警告, 4=信息, 5=调试)
@@ -1155,6 +1225,7 @@ function simulation_gui()
         % 设置运行状态
         app.sim_running = true;
         app.close_requested = false;
+        update_fusion_track_tables(app, [], [], [], struct());
         set(app.h_run_btn, 'Enable', 'off');
         set(app.h_scene_only_btn, 'Enable', 'off');
         set(app.h_show_eval_btn, 'Enable', 'off');
@@ -1294,6 +1365,7 @@ function simulation_gui()
                 live_platform_tracks = [];
                 live_system_tracks = [];
                 live_identity = [];
+                live_threat = [];
                 if scene_only
                     progress_text = sprintf([ ...
                         '场景步骤 %d/%d (%.1f%%), t=%.2fs, 检测=%d, ' ...
@@ -1328,6 +1400,7 @@ function simulation_gui()
                     live_platform_tracks = diagnostics.platform_tracks;
                     live_system_tracks = tracks;
                     live_identity = identity;
+                    live_threat = threat;
                     if sample_memory
                         memory_monitor = memory_monitor_sample(memory_monitor, ...
                             '融合识别威胁链', k, t);
@@ -1363,11 +1436,18 @@ function simulation_gui()
                 runtime_timing.live_cache_s = runtime_timing.live_cache_s + toc(stage_timer);
                 set(fig, 'UserData', app);
                 live_frame_drawn = false;
-                if live_display_due(app, k, n_steps, sim_config.dt)
+                table_config = live_display_config(app, sim_config.dt);
+                table_due = k == n_steps || mod(k - 1, table_config.refresh_stride) == 0;
+                render_due = live_display_due(app, k, n_steps, sim_config.dt);
+                if render_due || table_due
                     stage_timer = tic;
+                    if render_due
                     [app, live_frame_drawn] = update_live_situation_view(app, ...
                         sim_config, ownship_state, all_sensor_meas, ...
                         live_platform_tracks, live_system_tracks, live_identity, k);
+                    end
+                    update_fusion_track_tables(app, live_system_tracks, live_identity, ...
+                        live_threat, ownship_state);
                     runtime_timing.live_render_s = runtime_timing.live_render_s + toc(stage_timer);
                     set(fig, 'UserData', app);
                 end
@@ -1521,6 +1601,11 @@ function simulation_gui()
             update_fused_tracks_visuals(app.anim_data, app.anim_data.n_steps);
             set(app.h_pb_slider, 'Value', app.anim_data.n_steps);
             app.playback_frame = app.anim_data.n_steps;
+            update_fusion_track_tables(app, ...
+                history_cell_value(results, 'fusion_tracks_history', app.playback_frame), ...
+                history_cell_value(results, 'fusion_identity_history', app.playback_frame), ...
+                history_cell_value(results, 'fusion_threat_history', app.playback_frame), ...
+                result_ownship_state(results, ground_truth, app.playback_frame, sim_config.dt));
 
             % 更新传感器统计表
             app = update_sensor_stats_table(app, app.results, app.playback_frame);
@@ -1845,6 +1930,14 @@ function simulation_gui()
     function [app_data, rendered] = update_live_situation_view(app_data, ...
             sim_config, ownship_state, all_sensor_meas, platform_tracks, ...
             system_tracks, identity, frame_index)
+        % UPDATE_LIVE_SITUATION_VIEW 刷新当前显示帧的有界点迹、标签与双图时间。
+        % 输入：主控/仿真struct、本机状态、当前传感器量测、平台/体系航迹、
+        % 识别结果及从1开始的基础帧号；内部位置m、时刻s，标签角度deg。
+        % 输出：app_data为更新后的显示缓存/耗时统计；rendered表示完成刷新。
+        % 默认/异常：未初始化图形时直接返回；关闭实时显示时只更新可见性，
+        % 不推进显示帧标题。尾窗和标签上限由现有显示配置控制。
+        % 约束：标题与本次点迹使用同一frame_index，共用回放标题格式；
+        % 不重绘真值全轨迹、不改相机/坐标范围、不修改算法和基础仿真时钟。
         rendered = false;
         if isempty(app_data.anim_data) || isempty(app_data.live_view)
             return;
@@ -1901,6 +1994,7 @@ function simulation_gui()
         labels = [radar_labels, esm_labels, platform_labels, system_labels];
         app_data.live_view = update_live_labels(app_data.live_view, labels);
         app_data = apply_live_view_visibility(app_data);
+        update_anim_frame_titles(app_data.anim_data, frame_index);
         elapsed_s = toc(render_timer);
         app_data.live_metrics.render_count = app_data.live_metrics.render_count + 1;
         app_data.live_metrics.render_total_s = app_data.live_metrics.render_total_s + elapsed_s;
@@ -2183,6 +2277,11 @@ function simulation_gui()
     end
 
     function app_data = refresh_live_history_from_results(app_data, frame_index)
+        % REFRESH_LIVE_HISTORY_FROM_RESULTS 从已保存结果恢复指定帧的有界点迹和列表。
+        % 输入：主控struct、仿真帧下标；输出为更新后的主控struct。
+        % 单位：帧为基础仿真步，位置m、时刻s；列表恢复该帧威胁排序而非最终排名。
+        % 默认/异常：缺少结果或绘图缓存时返回；帧下标夹紧到有效范围。
+        % 约束：只遍历显示尾窗，列表仅读取当前帧，未输出项清空，不跨帧补造威胁。
         % 仿真结束后，设置N值或拖动回放时从已保存结果重建对应时间窗口。
         if ~isfield(app_data, 'results') || isempty(app_data.results) || ...
                 ~isfield(app_data.results, 'ground_truth') || ...
@@ -2220,6 +2319,8 @@ function simulation_gui()
         end
         [app_data, ~] = update_live_situation_view(app_data, sim_config, last_state, ...
             last_meas, last_platform, last_system, last_identity, frame_index);
+        update_fusion_track_tables(app_data, last_system, last_identity, ...
+            history_cell_value(results, 'fusion_threat_history', frame_index), last_state);
     end
 
     function ownship_state = result_ownship_state(results, ground_truth, step_index, dt)
@@ -2338,14 +2439,18 @@ function simulation_gui()
     end
 
     function cb_stop_simulation(~, ~)
+        % CB_STOP_SIMULATION 请求停止仿真并停止本主控的回放。
+        % 输入事件参数不使用，输出无，单位不适用；窗口无效时直接返回。
+        % 默认先写入停止标志再释放timer，避免旧app副本恢复已清空的timer引用；
+        % 仿真由原主循环检查标志退出，不在本回调中断其他分系统函数。
         if ~gui_is_alive()
             return;
         end
         app = get(fig, 'UserData');
         app.sim_running = false;
+        set(fig, 'UserData', app);
         % 停止回放timer
         cb_playback_stop_timer();
-        set(fig, 'UserData', app);
     end
 
     function finish_stopped_run(app_data)
@@ -2369,9 +2474,15 @@ function simulation_gui()
     end
 
     function cb_clear_plot(~, ~)
+        % CB_CLEAR_PLOT 清除两幅图、实时列表及显示缓存，停止回放。
+        % 输入事件参数不使用；输出无，图形位置m、时间s不参与此操作。
+        % 默认清空当前列表并禁用回放，保留已有results供独立评估窗口查看。
+        % 约束：由有效主控按钮调用，不修改仿真、融合、识别和威胁算法状态。
         app = get(fig, 'UserData');
+        update_fusion_track_tables(app, [], [], [], struct());
         % 停止回放
         cb_playback_stop_timer();
+        app = get(fig, 'UserData');
         app.anim_data = [];
         app.live_view = [];
         app.live_metrics = live_metrics_init();
@@ -2700,9 +2811,12 @@ function simulation_gui()
         % 输入：按钮事件参数不使用；输出：无，回放状态写入figure.UserData。
         % 单位：timer周期为s，速度倍率和步间隔为无量纲倍率/仿真帧数。
         % 默认：无动画时返回，末尾播放从首帧开始；暂停只停止本主控回放。
-        % 生命周期：TimerFcn更新显示，StopFcn在停止后删除timer；仅消费历史，
+        % 生命周期：TimerFcn校验来源后更新，StopFcn防重入地删除timer；仅消费历史，
         % 不重新运行传感器、融合或评估。有效主控句柄是本回调的调用前提。
         % 播放/暂停切换
+        if ~gui_is_alive()
+            return;
+        end
         app = get(fig, 'UserData');
         if isempty(app.anim_data)
             return;
@@ -2711,11 +2825,10 @@ function simulation_gui()
         if app.playback_playing
             % 暂停
             cb_playback_stop_timer();
-            app.playback_playing = false;
-            set(app.h_pb_play, 'Text', '▶');
-            set(fig, 'UserData', app);
         else
             % 播放
+            cb_playback_stop_timer();
+            app = get(fig, 'UserData');
             if app.playback_frame >= app.anim_data.n_steps
                 app.playback_frame = 1;  % 到末尾自动重头
             end
@@ -2724,11 +2837,12 @@ function simulation_gui()
             set(fig, 'UserData', app);
 
             % timer间隔: 基准30fps, 速度倍率由skip_val*spd_val在tick回调中处理
-            timer_period = max(0.02, 1/30);
+            timer_period = round(max(0.02, 1/30), 3);
 
             % 启动timer
             t_obj = timer('ExecutionMode', 'fixedRate', ...
                 'Period', timer_period, ...
+                'BusyMode', 'drop', ...
                 'TimerFcn', @cb_playback_tick, ...
                 'StopFcn', @cb_delete_playback_timer, ...
                 'Tag', 'playback_timer');
@@ -2738,20 +2852,22 @@ function simulation_gui()
         end
     end
 
-    function cb_playback_tick(~, ~)
+    function cb_playback_tick(source_timer, ~)
         % CB_PLAYBACK_TICK 按回放速度和步间隔推进帧，更新两个独立绘图窗口。
-        % 输入：timer事件参数不使用；输出：无，更新主控UserData和图形句柄。
+        % 输入：source_timer为触发本帧的timer，事件参数不使用；输出无。
         % 单位：步间隔为仿真帧数，图形位置为m、帧时刻为s。
-        % 默认：到最后一帧停止回放；未播放或主控关闭时返回。
+        % 默认：到最后一帧停止回放；未播放、主控关闭或来源不是当前timer时返回。
         % 异常：绘制期间主控关闭导致的句柄失效终止本回调；主控仍有效时
         % 原样抛出绘制错误。只消费已有历史，不执行新的融合或识别计算。
         % timer tick: 推进帧并绘制
-        if ~isvalid(fig)
+        if ~gui_is_alive() || isempty(source_timer) || ~isvalid(source_timer)
             return;
         end
         try
         app = get(fig, 'UserData');
-        if isempty(app.anim_data) || ~app.playback_playing
+        if isempty(app.anim_data) || ~app.playback_playing || ...
+                isempty(app.playback_timer) || ~isvalid(app.playback_timer) || ...
+                app.playback_timer ~= source_timer
             return;
         end
 
@@ -2765,13 +2881,8 @@ function simulation_gui()
         step_advance = max(1, round(skip_val * spd_val));
         new_frame = app.playback_frame + step_advance;
 
-        if new_frame >= app.anim_data.n_steps
-            new_frame = app.anim_data.n_steps;
-            % 播放完毕
-            app.playback_playing = false;
-            set(app.h_pb_play, 'Text', '▶');
-            cb_playback_stop_timer();
-        end
+        new_frame = min(new_frame, app.anim_data.n_steps);
+        reached_end = new_frame >= app.anim_data.n_steps;
 
         app.playback_frame = new_frame;
         set(app.h_pb_slider, 'Value', new_frame);
@@ -2794,9 +2905,14 @@ function simulation_gui()
     app = update_sensor_stats_table(app, app.results, new_frame);
     set(fig, 'UserData', app);
 
-        drawnow limitrate;
+        % 绘制结束再停机，禁止把停止前app副本写回并恢复旧timer。
+        if reached_end
+            cb_playback_stop_timer();
+        end
+        % 当前timer回调内不派发新回调，用户操作在本帧返回后正常处理。
+        drawnow limitrate nocallbacks;
         catch playback_error
-            % 绘图内部 drawnow 可处理关闭事件并销毁坐标轴。
+            % 图形属性监听器或绘制回调可能已关闭主控并销毁坐标轴。
             if gui_is_alive()
                 rethrow(playback_error);
             end
@@ -2804,20 +2920,31 @@ function simulation_gui()
     end
 
     function cb_playback_reset(~, ~)
+        % CB_PLAYBACK_RESET 停止当前回放并恢复首帧图形、列表与滑块。
+        % 输入事件参数不使用，输出无；帧号无量纲，显示位置m、时刻s。
+        % 无动画/窗口无效时返回；停止后重新读取主控状态，不写回旧timer句柄。
+        % 约束：只读取已保存结果，窗口在绘制中关闭时终止后续UI写入。
+        if ~gui_is_alive()
+            return;
+        end
         % 重置到第1帧
         app = get(fig, 'UserData');
         if isempty(app.anim_data)
             return;
         end
         cb_playback_stop_timer();
+        app = get(fig, 'UserData');
         app.playback_playing = false;
         app.playback_frame = 1;
     set(app.h_pb_play, 'Text', '▶');
         set(app.h_pb_slider, 'Value', 1);
         set(fig, 'UserData', app);
     draw_anim_frame(app.anim_data, 1);
+    if ~gui_is_alive(), return; end
     update_fused_tracks_visuals(app.anim_data, 1);
+    if ~gui_is_alive(), return; end
     app = refresh_live_history_from_results(app, 1);
+    if ~gui_is_alive(), return; end
     set(fig, 'UserData', app);
     end
 
@@ -2848,20 +2975,27 @@ function simulation_gui()
 
     function cb_playback_stop_timer()
         % CB_PLAYBACK_STOP_TIMER 停止主控拥有的回放timer并解除其状态引用。
-        % 输入/输出：无；单位不适用。运行中的timer由StopFcn在回调退出后删除，
-        % 已停止的timer直接删除，防止在绘制回调栈中销毁正在运行的timer。
+        % 输入/输出：无；单位不适用。先同步清空timer引用和播放标志，再停止timer。
+        % 运行中由StopFcn删除，已停止的timer由同一防重入释放函数处理。
         % 异常/边界：只清理本主控的timer，不按公共Tag删除其他GUI的定时器；
-        % 必须在主控句柄有效时调用，重复停止或timer已销毁时仅清空引用。
+        % 主控已失效时直接返回，重复停止或timer已销毁时不重复释放。
+        if ~gui_is_alive()
+            return;
+        end
         app = get(fig, 'UserData');
-        if ~isempty(app.playback_timer)
-            playback_timer = app.playback_timer;
-            app.playback_timer = [];
-            set(fig, 'UserData', app);
+        playback_timer = app.playback_timer;
+        app.playback_timer = [];
+        app.playback_playing = false;
+        if isvalid(app.h_pb_play)
+            set(app.h_pb_play, 'Text', '▶');
+        end
+        set(fig, 'UserData', app);
+        if ~isempty(playback_timer)
             if isvalid(playback_timer)
                 if strcmp(playback_timer.Running, 'on')
                     stop(playback_timer);
                 else
-                    delete(playback_timer);
+                    cb_delete_playback_timer(playback_timer, []);
                 end
             end
         end
@@ -2870,9 +3004,11 @@ function simulation_gui()
     function cb_delete_playback_timer(playback_timer, ~)
         % CB_DELETE_PLAYBACK_TIMER 在回放timer停止后释放其资源。
         % 输入：playback_timer为StopFcn提供的timer句柄；事件参数不使用。
-        % 输出：无；单位不适用。删除触发的再次停止回调可收到空句柄，直接返回。
+        % 输出：无；单位不适用。先清空StopFcn再删除，防止R2022的DeletionStopFcn
+        % 在对象仍有效时再次进入本回调，引发递归删除及timercb失效句柄报错。
         % 约束：不访问主控或坐标轴，允许主控已关闭；只处理传入的有效timer。
         if ~isempty(playback_timer) && isvalid(playback_timer)
+            playback_timer.StopFcn = '';
             delete(playback_timer);
         end
     end
@@ -3648,6 +3784,11 @@ function simulation_gui()
     end
 
     function app_data = show_fusion_evaluation(app_data, results)
+        % SHOW_FUSION_EVALUATION 在独立、可最大化的非模态窗口展示完成结果。
+        % 输入：主控struct、包含pipeline_metrics的结果；输出更新评估窗口句柄的struct。
+        % 单位由各指标行标注，默认复用既有结果，缺少评估数据时不创建窗口。
+        % 生命周期：重开先关闭旧评估窗口，主控关闭时清理；仅展示离线汇总，
+        % 不重新运行算法或把结果嵌入两幅实时态势窗口。
         if isempty(results) || ~isfield(results, 'pipeline_metrics')
             return;
         end
@@ -3655,7 +3796,8 @@ function simulation_gui()
             close(app_data.h_eval_fig);
         end
 
-        eval_fig = uifigure('Name', '融合与评估结果', 'Position', [100, 90, 700, 510]);
+        eval_fig = uifigure('Name', '融合与评估结果', 'Position', [100, 90, 1000, 650], ...
+            'Tag', 'fusion_evaluation_window', 'Resize', 'on', 'WindowStyle', 'normal');
         eval_grid = uigridlayout(eval_fig, [2, 1]);
         eval_grid.RowHeight = {46, '1x'};
         eval_grid.ColumnWidth = {'1x'};

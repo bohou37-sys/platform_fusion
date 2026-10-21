@@ -1,5 +1,13 @@
 
 function draw_anim_frame(anim_data, frame_idx)
+% DRAW_ANIM_FRAME 绘制指定基础帧的真值动画及共用时间标题。
+% 输入：anim_data为已初始化的动画struct，含ENU轨迹(m)、时钟(s)及图形句柄；
+% frame_idx为从1开始的整数帧下标，越界时夹紧到有效范围。
+% 输出：无，原位更新两幅图的本机/目标轨迹、当前点和时间标题。
+% 默认/异常：未指定历史窗口时显示至当前帧，单轨迹默认最多500点；
+% 缺少局部俯视坐标时使用全局ENU。调用方须保证轨迹与点线句柄有效。
+% 约束：只服务初始化、回放和末帧真值绘制；实时量测/融合刷新不调用整帧
+% 真值绘制，仅共用标题更新函数，不重置用户相机或坐标范围。
     if frame_idx < 1
         frame_idx = 1;
     end
@@ -16,7 +24,6 @@ function draw_anim_frame(anim_data, frame_idx)
         max_points = anim_data.display_max_points;
     end
     idx = select_display_indices(frame_idx, max_history_steps, max_points);
-    t_now = frame_idx * anim_data.dt;
 
     % ===== 更新本机 =====
     % 3D线
@@ -69,20 +76,6 @@ function draw_anim_frame(anim_data, frame_idx)
             'YData', tgt_enu_2d{ti}(2, frame_idx));
     end
 
-    % ===== 更新时间显示 =====
-    time_str = sprintf('t = %.1fs / %.1fs  [帧 %d/%d]', ...
-        t_now, anim_data.t_total, frame_idx, anim_data.n_steps);
-    three_d_title = '3D轨迹';
-    if isfield(anim_data, 'two_d_local_view') && anim_data.two_d_local_view
-        three_d_title = '3D全局轨迹（含本机前飞）';
-    end
-    set(anim_data.h_time_txt3d, 'String', ...
-        sprintf('%s  %s', three_d_title, time_str));
-    two_d_title = '俯视图';
-    if isfield(anim_data, 'two_d_local_view') && anim_data.two_d_local_view
-        two_d_title = '目标交叉局部俯视图 (相对本机)';
-    end
-    set(anim_data.h_time_txt2d, 'String', ...
-        sprintf('%s  %s', two_d_title, time_str));
+    update_anim_frame_titles(anim_data, frame_idx);
 
 end
