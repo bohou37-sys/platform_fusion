@@ -1,12 +1,31 @@
 function session = init_platform_fusion_analysis_session(settings, simConfig)
 %INIT_PLATFORM_FUSION_ANALYSIS_SESSION 初始化平台级融合分析会话。
+%   输入SETTINGS为采集/输出偏好，SIMCONFIG为本次仿真配置；输出SESSION
+%   保存逐帧分析数据及运行计时起点。GUI传入的起点用于统计完整仿真运行
+%   墙钟时间；独立调用缺少起点时从本分析会话初始化开始计时。时间单位s。
 if nargin < 1 || isempty(settings)
     settings = platform_fusion_analysis_settings();
 end
 frameNumber = config_value(simConfig, 'n_steps', 0);
+runStartTimer = field_value(simConfig, ...
+    'platform_analysis_start_clock', []);
+if ~(isnumeric(runStartTimer) && isscalar(runStartTimer) && ...
+        isfinite(runStartTimer))
+    runStartTimer = tic;
+end
+runStartedAt = field_value(simConfig, ...
+    'platform_analysis_start_datetime', '');
+if isempty(runStartedAt)
+    runStartedAt = char(datetime('now', ...
+        'Format', 'yyyy-MM-dd HH:mm:ss.SSS'));
+else
+    runStartedAt = char(string(runStartedAt));
+end
 session = struct( ...
     'enabled', logical(settings.enabled), ...
     'settings', settings, ...
+    'runStartTimer', runStartTimer, ...
+    'runStartedAt', runStartedAt, ...
     'frameInfoHistory', {cell(max(0, round(frameNumber)), 1)}, ...
     'rawRadar', empty_raw_radar(), ...
     'rawTcas', empty_raw_tcas(), ...
@@ -55,5 +74,16 @@ value = defaultValue;
 if isstruct(config) && isfield(config, fieldName) && ...
         ~isempty(config.(fieldName))
     value = config.(fieldName);
+end
+end
+
+function value = field_value(data, fieldName, defaultValue)
+%FIELD_VALUE 读取结构体字段并在缺失或空值时返回默认值。
+%   输入DATA为结构体，FIELDNAME为字段名，DEFAULTVALUE为任意回退值；
+%   输出VALUE保留字段原类型，供初始化计时器和起始时间使用。
+value = defaultValue;
+if isstruct(data) && isfield(data, fieldName) && ...
+        ~isempty(data.(fieldName))
+    value = data.(fieldName);
 end
 end

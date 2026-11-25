@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="2500" viewBox="0 0 1600 2500">
+  <defs>
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto" markerUnits="strokeWidth">
+      <path d="M0,0 L12,6 L0,12 Z" fill="#111111"/>
+    </marker>
+    <style>
+      .box { fill:#ffffff; stroke:#111111; stroke-width:3; }
+      .line { fill:none; stroke:#111111; stroke-width:3; marker-end:url(#arrow); }
+      .title { font-family:"Microsoft YaHei","SimHei","Noto Sans CJK SC",sans-serif; font-size:48px; font-weight:700; fill:#111111; text-anchor:middle; }
+      .subtitle { font-family:"SimSun","Microsoft YaHei","Noto Sans CJK SC",serif; font-size:40px; font-weight:400; fill:#111111; text-anchor:middle; }
+      .side-subtitle { font-family:"SimSun","Microsoft YaHei","Noto Sans CJK SC",serif; font-size:36px; font-weight:400; fill:#111111; text-anchor:middle; }
+      .label { font-family:"SimSun","Microsoft YaHei","Noto Sans CJK SC",serif; font-size:36px; font-weight:400; fill:#111111; }
+      .formula { font-family:"Cambria Math","Times New Roman",serif; font-size:46px; font-style:italic; }
+      .formula-sub { font-family:"Cambria Math","Times New Roman",serif; font-size:31px; font-style:normal; baseline-shift:sub; }
+      .latin-roman { font-family:"Times New Roman",serif; font-size:42px; font-style:normal; }
+    </style>
+  </defs>
+
+  <rect width="1600" height="2500" fill="#ffffff"/>
+
+  <rect class="box" x="80" y="55" width="620" height="165"/>
+  <text class="title" x="390" y="115">航迹关联结果</text>
+  <text class="subtitle" x="390" y="166">已关联局部航迹、关联权重</text>
+  <text class="subtitle" x="390" y="207">与航迹质量</text>
+
+  <rect class="box" x="900" y="55" width="620" height="165"/>
+  <text class="title" x="1210" y="115">平台航迹预测结果</text>
+  <text class="subtitle" x="1210" y="181">预测状态与预测协方差</text>
+
+  <path class="line" d="M390 220 V260 H670 V305"/>
+  <path class="line" d="M1210 220 V260 H930 V305"/>
+
+  <rect class="box" x="350" y="305" width="900" height="180"/>
+  <text class="title" x="800" y="368">融合输入与状态读取</text>
+  <text class="subtitle" x="800" y="425">读取局部航迹信息、误差协方差</text>
+  <text class="subtitle" x="800" y="466">航迹质量与关联权重</text>
+
+  <path class="line" d="M800 485 V550"/>
+
+  <rect class="box" x="390" y="550" width="820" height="150"/>
+  <text class="title" x="800" y="610">关联结果判定</text>
+  <text class="subtitle" x="800" y="666">检查本周期是否存在已关联局部航迹</text>
+
+  <path class="line" d="M390 625 H190 V770"/>
+  <text class="label" x="267" y="605">否</text>
+  <text class="title" x="190" y="832">无关联更新</text>
+  <text class="side-subtitle" x="190" y="887">不执行融合更新</text>
+  <text class="side-subtitle" x="190" y="927">保留平台航迹</text>
+  <text class="side-subtitle" x="190" y="967">预测结果</text>
+
+  <path class="line" d="M800 700 V770"/>
+  <text class="label" x="835" y="748">是</text>
+
+  <rect class="box" x="350" y="770" width="900" height="225"/>
+  <text class="title" x="800" y="832">航迹信息映射与新息计算</text>
+  <text class="subtitle" x="800" y="887">在同一先验状态处计算预测信息</text>
+  <text class="subtitle" x="800" y="928">新息和雅可比矩阵</text>
+  <text class="subtitle" x="800" y="969">角度类新息进行周期归一化</text>
+
+  <path class="line" d="M800 995 V1060"/>
+
+  <rect class="box" x="350" y="1060" width="900" height="180"/>
+  <text class="title" x="800" y="1122">局部航迹误差协方差加权</text>
+  <text class="subtitle" x="800" y="1177">计算有效权重 <tspan class="formula">η</tspan><tspan class="formula-sub">q</tspan></text>
+  <text class="subtitle" x="800" y="1218">得到加权后的误差协方差 <tspan class="formula">R</tspan><tspan class="formula-sub">eff,q</tspan></text>
+
+  <path class="line" d="M800 1240 V1305"/>
+
+  <rect class="box" x="350" y="1305" width="900" height="180"/>
+  <text class="title" x="800" y="1367">批量新息与矩阵组合</text>
+  <text class="subtitle" x="800" y="1422">组合批量新息 <tspan class="formula">r</tspan>、雅可比矩阵 <tspan class="formula">H</tspan></text>
+  <text class="subtitle" x="800" y="1463">和误差协方差矩阵 <tspan class="formula">R</tspan><tspan class="formula-sub">eff</tspan></text>
+
+  <path class="line" d="M800 1485 V1550"/>
+
+  <rect class="box" x="350" y="1550" width="900" height="220"/>
+  <text class="title" x="800" y="1612">批量 EKF 状态与协方差更新</text>
+  <text class="subtitle" x="800" y="1667">计算新息协方差 <tspan class="formula">S</tspan> 和卡尔曼增益 <tspan class="formula">K</tspan></text>
+  <text class="subtitle" x="800" y="1708">一次更新平台航迹状态</text>
+  <text class="subtitle" x="800" y="1749">采用 <tspan class="latin-roman">Joseph</tspan> 形式更新协方差</text>
+
+  <path class="line" d="M800 1770 V1835"/>
+
+  <rect class="box" x="350" y="1835" width="900" height="200"/>
+  <text class="title" x="800" y="1897">融合结果处理</text>
+  <text class="subtitle" x="800" y="1952">对后验协方差进行对称化和正定化</text>
+  <text class="subtitle" x="800" y="1993">更新处理时刻、信息来源、航迹质量和目标属性</text>
+
+  <path class="line" d="M800 2035 V2095"/>
+
+  <rect class="box" x="350" y="2095" width="900" height="155"/>
+  <text class="title" x="800" y="2157">平台航迹融合结果</text>
+  <text class="subtitle" x="800" y="2213">后验状态、后验协方差及融合属性</text>
+
+  <path class="line" d="M800 2250 V2320"/>
+  <path class="line" d="M190 995 V2395 H350"/>
+  <rect class="box" x="350" y="2320" width="900" height="145"/>
+  <text class="title" x="800" y="2410">送入航迹管理模块</text>
+</svg>

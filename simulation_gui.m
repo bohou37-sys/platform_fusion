@@ -931,13 +931,18 @@ function simulation_gui()
     end
 
     function cb_generate_random(~, ~)
-        % 按《仿真场景设置》随机生成密集空域目标场景 (默认场景)
+        %CB_GENERATE_RANDOM 按场景下拉选择生成目标与本机初始状态。
+        %   输入为按钮回调参数且不使用；输出无。场景类型从GUI下拉框读取，
+        %   随机目标数按输入框取值，三种20目标场景固定生成20个目标。
+        %   生成后将内部scenario_name存入app状态，供后续仿真结果归档命名；
+        %   单位和轨迹约束由具体scenario_*生成器执行。
         app = get(fig, 'UserData');
 
         scenario_type = 'random_airspace';
         if isfield(app, 'h_scn_type') && isvalid(app.h_scn_type)
             scenario_type = get(app.h_scn_type, 'Value');
         end
+        app.scenario_name = char(string(scenario_type));
 
         % 读取目标批数 (随机场景可配, 文档要求50~100; 20目标交叉场景固定为20)
         n_tgt = str2double(get(app.h_scn_count, 'Value'));
@@ -1162,6 +1167,11 @@ function simulation_gui()
         sim_config.dt      = dt_val;
         sim_config.n_steps = round(t_total / dt_val);
         sim_config.rng_seed = seed;
+        if isfield(app, 'scenario_name') && ~isempty(app.scenario_name)
+            sim_config.scenario_name = char(string(app.scenario_name));
+        elseif isfield(app, 'h_scn_type') && isvalid(app.h_scn_type)
+            sim_config.scenario_name = char(get(app.h_scn_type, 'Value'));
+        end
         sim_config.verbose  = false;  % GUI模式关闭命令行输出
         sim_config.memory_monitor.function_profile = ...
             get(app.h_memory_profile, 'Value');
@@ -1233,6 +1243,9 @@ function simulation_gui()
         app = open_run_progress_dialog(app);
         set(fig, 'UserData', app);
         run_timer = tic;
+        sim_config.platform_analysis_start_clock = run_timer;
+        sim_config.platform_analysis_start_datetime = char(datetime( ...
+            'now', 'Format', 'yyyy-MM-dd HH:mm:ss.SSS'));
         runtime_timing = runtime_timing_init();
         window_closed = false;
         stopped_by_user = false;
@@ -1487,6 +1500,16 @@ function simulation_gui()
 
             % 保存结果
             stage_timer = tic;
+            % 运行计时句柄仅供平台分析会话使用，不写入通用仿真结果配置。
+            analysis_timing_fields = { ...
+                'platform_analysis_start_clock', ...
+                'platform_analysis_start_datetime'};
+            for timing_index = 1:numel(analysis_timing_fields)
+                if isfield(sim_config, analysis_timing_fields{timing_index})
+                    sim_config = rmfield(sim_config, ...
+                        analysis_timing_fields{timing_index});
+                end
+            end
             results.ground_truth = ground_truth;
             results.sim_config   = sim_config;
             results.ownship      = ownship;  % 保存本机信息 (包含传感器列表)

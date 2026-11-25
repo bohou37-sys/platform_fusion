@@ -232,17 +232,49 @@ end
 end
 
 function write_log(fileId, result, diagnostic)
+%WRITE_LOG 将单次平台分析统计与耗时写入已打开的UTF-8日志文件。
+%   输入FILEID为有效文件标识，RESULT包含仿真元信息、运行耗时与关联
+%   结果，DIAGNOSTIC包含错误关联、断批和位置误差汇总；无返回值。
+%   所有耗时以秒记录，位置误差以米记录；缺失的可选耗时字段不输出。
 analysis = field_or(result, 'analysis', struct());
 simConfig = field_or(result, 'simConfig', struct());
+runtime = field_or(result, 'runtime', struct());
 sensorNames = field_or(analysis, 'sensorNames', ...
     {'radar', 'eoir', 'esm', 'iff', 'tcas', 'adsb'});
 fprintf(fileId, '平台级融合诊断日志\n');
 fprintf(fileId, '生成时间: %s\n', diagnostic.generatedAt);
+if isfinite(scalar_or(runtime, 'elapsedSeconds', NaN))
+    fprintf(fileId, ['仿真开始时间: %s\n结果生成时间: %s\n' ...
+        '运行至结果生成耗时: %.3f s\n'], ...
+        char(string(field_or(runtime, 'startedAt', '未知'))), ...
+        char(string(field_or(runtime, 'resultReadyAt', '未知'))), ...
+        scalar_or(runtime, 'elapsedSeconds', NaN));
+end
 fprintf(fileId, '仿真: dt=%.6g s, 总时长=%.6g s, 帧数=%d, 随机种子=%g\n\n', ...
     scalar_or(simConfig, 'dt', NaN), ...
     scalar_or(simConfig, 't_total', NaN), ...
     round(scalar_or(simConfig, 'n_steps', 0)), ...
     scalar_or(simConfig, 'rng_seed', NaN));
+
+figureFiles = field_or(result, 'figureFiles', struct());
+figureNames = {'analysis', 'radarTcas', 'gui3d'};
+figureLabels = {'平台关联分析GUI', '雷达/TCAS图', '平台级3D图'};
+hasFigureFile = false;
+for figureIndex = 1:numel(figureNames)
+    figureFile = field_or(figureFiles, figureNames{figureIndex}, '');
+    if isempty(figureFile)
+        continue;
+    end
+    if ~hasFigureFile
+        fprintf(fileId, '[可重开FIG图窗]\n');
+        hasFigureFile = true;
+    end
+    fprintf(fileId, '%s: %s\n', figureLabels{figureIndex}, ...
+        char(string(figureFile)));
+end
+if hasFigureFile
+    fprintf(fileId, '\n');
+end
 
 fprintf(fileId, '[汇总]\n');
 fprintf(fileId, '正确关联=%d, 错误关联=%d, 漏关联=%d\n', ...

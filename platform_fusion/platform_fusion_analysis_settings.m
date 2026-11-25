@@ -36,6 +36,9 @@ end
 end
 
 function settings = default_settings()
+%DEFAULT_SETTINGS 返回平台分析偏好的缺省值。
+%   无输入；输出SETTINGS包含分析采集、显示、结果/日志路径及最近文件
+%   指针。采集、保存和日志默认关闭；桌面用户可通过设置窗口保存持久偏好。
 moduleRoot = fileparts(mfilename('fullpath'));
 settings = struct( ...
     'enabled', false, ...
@@ -47,8 +50,10 @@ settings = struct( ...
     'maxTuplePerTrack', 6, ...
     'resultFile', fullfile(moduleRoot, 'results', ...
         'platform_fusion_analysis_latest.mat'), ...
+    'lastResultFile', '', ...
     'diagnosticLogFile', fullfile(moduleRoot, 'results', ...
-        'platform_fusion_diagnostic_latest.log'));
+        'platform_fusion_diagnostic_latest.log'), ...
+    'lastDiagnosticLogFile', '');
 end
 
 function settings = read_settings(group, defaults)
@@ -73,6 +78,10 @@ end
 end
 
 function settings = validate_settings(settings)
+%VALIDATE_SETTINGS 校验平台分析设置并将路径字段规范为字符向量。
+%   输入SETTINGS为合并后的偏好结构；输出字段类型和数值范围均有效。
+%   非法逻辑值、采样间隔或元组数回退到安全默认值；空的最近结果路径
+%   合法，表示当前尚无已保存结果。
 settings.enabled = logical_scalar(settings.enabled, true);
 settings.showAfterRun = logical_scalar(settings.showAfterRun, true);
 settings.showGui3dFigureAfterRun = logical_scalar( ...
@@ -89,12 +98,23 @@ if ~(ischar(settings.resultFile) || ...
     settings.resultFile = default_settings().resultFile;
 end
 settings.resultFile = char(string(settings.resultFile));
+if ~(ischar(settings.lastResultFile) || ...
+        (isstring(settings.lastResultFile) && isscalar(settings.lastResultFile)))
+    settings.lastResultFile = '';
+end
+settings.lastResultFile = char(string(settings.lastResultFile));
 if ~(ischar(settings.diagnosticLogFile) || ...
         (isstring(settings.diagnosticLogFile) && ...
         isscalar(settings.diagnosticLogFile)))
     settings.diagnosticLogFile = default_settings().diagnosticLogFile;
 end
 settings.diagnosticLogFile = char(string(settings.diagnosticLogFile));
+if ~(ischar(settings.lastDiagnosticLogFile) || ...
+        (isstring(settings.lastDiagnosticLogFile) && ...
+        isscalar(settings.lastDiagnosticLogFile)))
+    settings.lastDiagnosticLogFile = '';
+end
+settings.lastDiagnosticLogFile = char(string(settings.lastDiagnosticLogFile));
 end
 
 function value = logical_scalar(value, defaultValue)

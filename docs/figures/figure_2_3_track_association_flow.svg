@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="2290" viewBox="0 0 1500 2290">
+  <defs>
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="9" refY="6" orient="auto">
+      <path d="M0,0 L12,6 L0,12 Z" fill="#111111"/>
+    </marker>
+    <style>
+      .phase-box { fill:#f2f2f2; stroke:#666666; stroke-width:2; }
+      .flow-box { fill:#ffffff; stroke:#111111; stroke-width:3; }
+      .phase-title { font-family:'SimHei','Microsoft YaHei','Noto Sans CJK SC',sans-serif; font-size:40px; font-weight:700; fill:#111111; }
+      .step-title { font-family:'SimHei','Microsoft YaHei','Noto Sans CJK SC',sans-serif; font-size:45px; font-weight:700; fill:#111111; }
+      .step-text { font-family:'SimSun','Microsoft YaHei','Noto Serif CJK SC',serif; font-size:40px; font-weight:400; fill:#222222; }
+      .latin { font-family:'Times New Roman','Cambria Math',serif; font-size:42px; }
+      .arrow { stroke:#111111; stroke-width:4; fill:none; marker-end:url(#arrow); }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1500" height="2290" fill="#ffffff"/>
+
+  <!-- 三个处理阶段 -->
+  <rect x="15" y="40" width="285" height="700" rx="8" class="phase-box"/>
+  <text x="162" y="250" text-anchor="middle" class="phase-title">
+    <tspan x="162" dy="0">第一阶段</tspan>
+    <tspan x="162" dy="70">滑窗统计距离</tspan>
+    <tspan x="162" dy="58">与复合关联</tspan>
+    <tspan x="162" dy="58">代价构建</tspan>
+  </text>
+
+  <rect x="15" y="790" width="285" height="700" rx="8" class="phase-box"/>
+  <text x="162" y="1000" text-anchor="middle" class="phase-title">
+    <tspan x="162" dy="0">第二阶段</tspan>
+    <tspan x="162" dy="70">候选裁剪</tspan>
+    <tspan x="162" dy="58">冲突簇划分</tspan>
+    <tspan x="162" dy="58">与元组枚举</tspan>
+  </text>
+
+  <rect x="15" y="1540" width="285" height="700" rx="8" class="phase-box"/>
+  <text x="162" y="1790" text-anchor="middle" class="phase-title">
+    <tspan x="162" dy="0">第三阶段</tspan>
+    <tspan x="162" dy="70">多维分配</tspan>
+    <tspan x="162" dy="58">联合求解</tspan>
+  </text>
+
+  <!-- 1 输入关联数据 -->
+  <rect x="330" y="50" width="1130" height="190" rx="6" class="flow-box"/>
+  <text x="895" y="112" text-anchor="middle" class="step-title">1  输入关联数据</text>
+  <text x="895" y="169" text-anchor="middle" class="step-text">
+    <tspan x="895">平台航迹预测状态、待关联局部航迹的最新报告</tspan>
+    <tspan x="895" dy="48">及滑窗历史</tspan>
+  </text>
+
+  <path d="M895 240 L895 290" class="arrow"/>
+
+  <!-- 2 传感器映射与门限筛选 -->
+  <rect x="330" y="300" width="1130" height="190" rx="6" class="flow-box"/>
+  <text x="895" y="362" text-anchor="middle" class="step-title">2  传感器映射与门限筛选</text>
+  <text x="895" y="419" text-anchor="middle" class="step-text">
+    <tspan x="895">计算最新报告的归一化新息平方，并根据设定门限</tspan>
+    <tspan x="895" dy="48">筛选候选关系</tspan>
+  </text>
+
+  <path d="M895 490 L895 540" class="arrow"/>
+
+  <!-- 3 滑窗统计距离与复合关联代价 -->
+  <rect x="330" y="550" width="1130" height="190" rx="6" class="flow-box"/>
+  <text x="895" y="612" text-anchor="middle" class="step-title">3  滑窗统计距离与复合关联代价计算</text>
+  <text x="895" y="669" text-anchor="middle" class="step-text">
+    <tspan x="895">综合最新与滑窗归一化新息平方、属性、质量</tspan>
+    <tspan x="895" dy="48">和连续性代价</tspan>
+  </text>
+
+  <path d="M895 740 L895 790" class="arrow"/>
+
+  <!-- 4 候选裁剪 -->
+  <rect x="330" y="800" width="1130" height="190" rx="6" class="flow-box"/>
+  <text x="895" y="862" text-anchor="middle" class="step-title">4  候选裁剪</text>
+  <text x="895" y="919" text-anchor="middle" class="step-text">
+    <tspan x="895">每条平台航迹在每个传感器维上保留有限数量</tspan>
+    <tspan x="895" dy="48">的低代价候选</tspan>
+  </text>
+
+  <path d="M895 990 L895 1040" class="arrow"/>
+
+  <!-- 5 冲突簇划分 -->
+  <rect x="330" y="1050" width="1130" height="190" rx="6" class="flow-box"/>
+  <text x="895" y="1112" text-anchor="middle" class="step-title">5  冲突簇划分</text>
+  <text x="895" y="1169" text-anchor="middle" class="step-text">
+    <tspan x="895">依据候选关系之间的分配冲突，将相互影响的</tspan>
+    <tspan x="895" dy="48">候选关系划分为若干独立冲突簇</tspan>
+  </text>
+
+  <path d="M895 1240 L895 1290" class="arrow"/>
+
+  <!-- 6 跨传感器候选元组枚举 -->
+  <rect x="330" y="1300" width="1130" height="190" rx="6" class="flow-box"/>
+  <text x="895" y="1362" text-anchor="middle" class="step-title">6  跨传感器候选元组枚举</text>
+  <text x="895" y="1419" text-anchor="middle" class="step-text">
+    <tspan x="895">各传感器维选择一条局部航迹</tspan>
+    <tspan x="895" dy="48">以<tspan class="latin">0</tspan>表示该传感器漏配</tspan>
+  </text>
+
+  <path d="M895 1490 L895 1540" class="arrow"/>
+
+  <!-- 7 元组总代价计算 -->
+  <rect x="330" y="1550" width="1130" height="190" rx="6" class="flow-box"/>
+  <text x="895" y="1612" text-anchor="middle" class="step-title">7  元组总代价计算</text>
+  <text x="895" y="1669" text-anchor="middle" class="step-text">
+    <tspan x="895">由联合滑窗统计距离、属性质量代价</tspan>
+    <tspan x="895" dy="48">及缺失传感器惩罚组成</tspan>
+  </text>
+
+  <path d="M895 1740 L895 1790" class="arrow"/>
+
+  <!-- 8 多维分配联合求解 -->
+  <rect x="330" y="1800" width="1130" height="190" rx="6" class="flow-box"/>
+  <text x="895" y="1862" text-anchor="middle" class="step-title">8  多维分配联合求解</text>
+  <text x="895" y="1919" text-anchor="middle" class="step-text">
+    <tspan x="895">在整个冲突簇内满足平台航迹唯一选择</tspan>
+    <tspan x="895" dy="48">和局部航迹唯一使用约束</tspan>
+  </text>
+
+  <path d="M895 1990 L895 2040" class="arrow"/>
+
+  <!-- 9 输出关联结果 -->
+  <rect x="330" y="2050" width="1130" height="190" rx="6" class="flow-box"/>
+  <text x="895" y="2112" text-anchor="middle" class="step-title">9  输出关联结果</text>
+  <text x="895" y="2169" text-anchor="middle" class="step-text">
+    <tspan x="895">输出局部航迹—平台航迹映射、未关联局部航迹</tspan>
+    <tspan x="895" dy="48">及本周期未获得关联更新的平台航迹</tspan>
+  </text>
+</svg>

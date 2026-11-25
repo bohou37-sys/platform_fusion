@@ -1,10 +1,17 @@
 function figureHandle = show_platform_fusion_analysis_gui(result)
 %SHOW_PLATFORM_FUSION_ANALYSIS_GUI 显示平台级融合专用分析窗口。
+%   FIGUREHANDLE = SHOW_PLATFORM_FUSION_ANALYSIS_GUI(RESULT) 从平台级
+%   仿真结果创建仅用于分析的GUI页签，包括关联诊断、整体正确率、各传感器
+%   正确率、局部航迹滑窗、单目标轨迹和MDA详情。正确率图使用RESULT中
+%   已离线汇总的真值诊断，单位为百分数；本函数不修改仿真状态或结果数据。
+%   若RESULT为空则报错；旧结果缺少新增分传感器指标时会即时重新分析。
 if nargin < 1 || isempty(result)
     error('show_platform_fusion_analysis_gui:MissingResult', ...
         'Platform-fusion analysis result is required.');
 end
-if isfield(result, 'analysis') && isstruct(result.analysis)
+if isfield(result, 'analysis') && isstruct(result.analysis) && ...
+        isfield(result.analysis, 'correctRateAssignedBySensorPct') && ...
+        isfield(result.analysis, 'correctBySensor')
     analysis = result.analysis;
 else
     analysis = analyze_platform_association_results(result);
@@ -29,10 +36,62 @@ tabGroup = uitabgroup(layout);
 tabGroup.Layout.Row = 2;
 add_summary_tab(tabGroup, analysis);
 add_overall_accuracy_tab(tabGroup, analysis);
+add_sensor_accuracy_tab(tabGroup, analysis);
 add_local_track_window_tab(tabGroup, result);
 add_single_target_tab(tabGroup, result, analysis);
 add_mda_tuple_tab(tabGroup, analysis);
 add_adsb_measurement_tab(tabGroup, result);
+end
+
+function add_sensor_accuracy_tab(tabGroup, analysis)
+%ADD_SENSOR_ACCURACY_TAB 绘制各传感器的离线关联正确率。
+%   ADD_SENSOR_ACCURACY_TAB(TABGROUP, ANALYSIS) 在平台分析窗口增加独立
+%   页签，逐传感器展示正确/(正确+错误)，并列出正确、错误、漏关联数量。
+%   漏关联只显示为独立计数，不进入该正确率分母。正确率单位为百分数、
+%   计数单位为报告条数；
+%   策略过滤和无法映射真值的报告不纳入分子或分母，NaN表示没有可评分样本。
+%   此页只显示诊断结果，不改变在线融合。
+tab = uitab(tabGroup, 'Title', '各传感器关联正确率');
+layout = uigridlayout(tab, [2, 1]);
+layout.RowHeight = {'1.5x', '1x'};
+layout.ColumnWidth = {'1x'};
+layout.Padding = [8 8 8 8];
+
+rateAxis = uiaxes(layout);
+sensorNumber = numel(analysis.sensorNames);
+if analysis.hasData && isfield(analysis, ...
+        'correctRateAssignedBySensorPct')
+    values = analysis.correctRateAssignedBySensorPct(:);
+    hasScoredData = any(isfinite(values));
+else
+    values = nan(sensorNumber, 1);
+    hasScoredData = false;
+end
+if hasScoredData
+    bar(rateAxis, values);
+    rateAxis.XTick = 1:sensorNumber;
+    rateAxis.XTickLabel = upper(analysis.sensorNames);
+    ylim(rateAxis, [0 100]);
+    ylabel(rateAxis, '关联正确率 (%)');
+    rateAxis.YTick = 0:10:100;
+else
+    show_empty_axis(rateAxis, '无可评分的真值关联数据');
+end
+title(rateAxis, '分传感器已分配报告关联正确率（正确/(正确+错误)）');
+grid(rateAxis, 'on');
+
+rows = cell(sensorNumber, 5);
+for sensorIndex = 1:sensorNumber
+    rows(sensorIndex, :) = {upper(analysis.sensorNames{sensorIndex}), ...
+        analysis.correctBySensor(sensorIndex), ...
+        analysis.wrongBySensor(sensorIndex), ...
+        analysis.missBySensor(sensorIndex), ...
+        percent_text(analysis.correctRateAssignedBySensorPct(sensorIndex))};
+end
+uitable(layout, 'Data', rows, 'RowName', {}, ...
+    'ColumnName', {'传感器', '正确数', '错误数', '漏关联数', ...
+    '关联正确率'}, ...
+    'ColumnWidth', {90, 75, 75, 90, 150});
 end
 
 function add_local_track_window_tab(tabGroup, result)
